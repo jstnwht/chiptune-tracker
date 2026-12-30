@@ -63,6 +63,7 @@ in SYNT replaces drawn waves, and UNDO brings them back.
 | Direction pad, or tap a cell | Move the cursor |
 | A | Put in the last value, or press the button under the cursor |
 | A twice on an empty spot | Use a new chain, phrase, instrument or table |
+| A twice on an instrument number in a phrase | Make a new instrument that fits the channel. Hold A + right past the last one does the same |
 | Hold A + left/right | Change the value by 1 |
 | Hold A + up/down | Change the value by 16, or a note by an octave |
 | Hold B + A | Delete |

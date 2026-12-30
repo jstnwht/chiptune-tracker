@@ -52,6 +52,50 @@ class ChannelTest {
         }
     }
 
+    /** Every way to make an instrument, in every channel of the demo and of a new song. */
+    @Test fun newInstrumentsFitTheChannel() {
+        for (demo in listOf(true, false)) for (ch in 0..3) for (way in 0..4) {
+            val at = "demo $demo channel $ch way $way"
+            val s = Song(); if (demo) Demo.fill(s)
+            val e = Engine(s, 48000, 1); val t = Tracker(s, e, FakeHost()); var now = 0L; t.clock = { now }
+            fun quick(vararg b: Btn) { b.forEach { t.press(it) }; b.reversed().forEach { t.release(it) } }
+            fun tap(vararg b: Btn) { now += 1000; quick(*b) }
+            repeat(ch) { tap(Btn.RIGHT) }
+            if (demo) s[Song.SONG + ch] = Song.NONE                            // a fresh chain and phrase
+            tap(Btn.A); quick(Btn.A); t.goTo(Screen.CHAIN); tap(Btn.A); quick(Btn.A); t.goTo(Screen.PHRASE)
+            val p = s[Song.CHAIN + s[Song.SONG + ch] * 32]; val a = Song.PHRASE + p * 64
+            tap(Btn.A); val old = s[a + 1]; val oldType = s.instrType(old); assertTrue(at, Song.plays(ch, oldType))
+            val all = s.d.copyOfRange(Song.INSTR, Song.INSTR + 1024)
+            tap(Btn.RIGHT)
+            var row = 0
+            when (way) {
+                0 -> { tap(Btn.A); quick(Btn.A) }                              // A twice on the number that is there
+                1 -> { tap(Btn.DOWN); tap(Btn.A); quick(Btn.A); row = 1 }      // A twice on an empty spot
+                2 -> { s.setInstrName(old, "USED"); repeat(70) { tap(Btn.A, Btn.RIGHT) } }   // past the last one
+                3 -> { s.setInstrName(old, "USED"); tap(Btn.B, Btn.A); tap(Btn.A); quick(Btn.A) }           // cleared first
+                4 -> { t.press(Btn.SELECT); t.press(Btn.B); t.release(Btn.B); t.press(Btn.A); t.release(Btn.A); t.release(Btn.SELECT) }
+            }
+            val new = s[a + row * 4 + 1]
+            assertTrue("$at: $new", new in 0..63); assertNotEquals(at, old, new)
+            assertTrue(at, Song.plays(ch, s.instrType(new)))
+            assertArrayEquals("$at: the old one is unchanged", all.copyOfRange(old * 16, old * 16 + 16), s.d.copyOfRange(Song.INSTR + old * 16, Song.INSTR + old * 16 + 16))
+            if (way == 2 && ch > 1) assertTrue("$at: only one new", (0..63).count { s.instrType(it) == Song.CHANNEL_TYPE[ch] && s.instrUntouched(it) } == 1)
+            s[a] = 40; s[a + 1] = new; e.playPhrase(ch, p, 0)
+            val b = ShortArray(9600); e.render(b, 4800); assertTrue("$at is heard", b.maxOf { abs(it.toInt()) } > 500)
+            t.goTo(Screen.INSTR)
+        }
+    }
+
+    /** Opening INST from a channel with no notes yet never lands on another channel's instrument. */
+    @Test fun instScreenOpensOnAFittingInstrument() {
+        for (ch in 0..3) {
+            val s = Song(); val t = Tracker(s, Engine(s, 48000, 1), FakeHost())
+            repeat(ch) { t.press(Btn.RIGHT); t.release(Btn.RIGHT) }
+            t.goTo(Screen.PHRASE); t.goTo(Screen.INSTR)
+            assertTrue("channel $ch", Song.plays(ch, s.instrType(t.instr)))
+        }
+    }
+
     @Test fun waveScreenHelpers() {
         val s = Song(); val e = Engine(s, 48000, 1); val t = Tracker(s, e, FakeHost()); val b = ShortArray(9600)
         t.goTo(Screen.WAVE)

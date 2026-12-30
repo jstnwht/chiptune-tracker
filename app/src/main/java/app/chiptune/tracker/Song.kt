@@ -98,13 +98,16 @@ class Song {
         return (0 until 255).firstOrNull { !used[it] && phraseEmpty(it) } ?: -1
     }
 
-    fun freeInstr(): Int {
+    fun freeInstr(except: Int = -1): Int {
         val used = BooleanArray(256)
         for (i in 0 until 256 * 16) used[this[PHRASE + i * 4 + 1]] = true
-        val def = defaultInstr(0)
-        return (0 until 64).firstOrNull { i ->
-            !used[i] && instrName(i).isEmpty() && (0 until 16).all { d[INSTR + i * 16 + it] == def[it] }
-        } ?: -1
+        return (0 until 64).firstOrNull { it != except && !used[it] && instrUntouched(it) } ?: -1
+    }
+
+    /** Whether an instrument has no name and still has the settings that its type starts with. */
+    fun instrUntouched(i: Int): Boolean {
+        val def = defaultInstr(instrType(i))
+        return instrName(i).isEmpty() && (0 until 16).all { d[INSTR + i * 16 + it] == def[it] }
     }
 
     fun freeTable(): Int {

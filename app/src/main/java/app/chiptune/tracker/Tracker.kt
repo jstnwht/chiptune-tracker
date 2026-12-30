@@ -51,7 +51,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private var songTop = 0
     private var chain = 0
     private var phrase = 0
-    private var instr = 0
+    var instr = 0; private set
     private var table = 0
     private var groove = 0
     private var synth = 0
@@ -72,6 +72,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     private var insertAddr = -1
     private var insertTime = 0L
+    private var swapFrom = -1 // the instrument that a second A replaces, if it was there before the first A
     private var previewing = -1
 
     private var markRow = -1
@@ -411,7 +412,11 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 if (s == Screen.PHRASE) phraseOfChain(0)
             }
             screen == Screen.CHAIN && s == Screen.PHRASE -> phraseOfChain(row)
-            screen == Screen.PHRASE && s == Screen.INSTR -> instr = instrAtCursor()
+            screen == Screen.PHRASE && s == Screen.INSTR -> {
+                // A channel that has no instrument yet gets its first one here.
+                if ((0..63).none { Song.plays(ch, song.instrType(it)) }) { if (before != null) fittingInstr() else change { fittingInstr() } }
+                instr = instrAtCursor()
+            }
             screen == Screen.PHRASE && s == Screen.TABLE -> {
                 val a = Song.PHRASE + (phrase * 16 + row) * 4
                 val t = song[Song.INSTR + instrAtCursor() * 16 + Song.I_TABLE]
@@ -444,7 +449,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private fun instrAtCursor(): Int {
         for (r in curRow[Screen.PHRASE.ordinal] downTo 0)
             song[Song.PHRASE + (phrase * 16 + r) * 4 + 1].let { if (it != NONE) return it }
-        return lastInstr[ch].coerceAtLeast(0)
+        val fitting = (listOf(lastInstr[ch]) + (0..63)).firstOrNull { it >= 0 && Song.plays(ch, song.instrType(it)) }
+        return fitting ?: 0
     }
 
     private fun navigate(dx: Int, dy: Int) {
@@ -530,9 +536,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         insertAddr = -1
         if (isEmpty(c)) {
             insert(c)
-            insertAddr = c.addr; insertTime = clock()
+            insertAddr = c.addr; insertTime = clock(); swapFrom = -1
         } else if (again) insertNew(c)
-        else remember(c)
+        else {
+            remember(c)
+            // An instrument number can be swapped for a new one without clearing it first.
+            if (c.kind == Kind.INSTR) { insertAddr = c.addr; insertTime = clock(); swapFrom = song[c.addr] }
+        }
         hear(c)
     }
 
@@ -549,13 +559,20 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         return i
     }
 
-    /** The next instrument in a direction that the current channel can play, or [from] when there is none. */
+    /**
+     * The next instrument in a direction that the current channel can play. Past the last one comes a new one, unless
+     * [from] is itself still new. Stays on [from] when there is nowhere to go.
+     */
     private fun stepInstr(from: Int, step: Int): Int {
         var i = from + step
         val dir = if (step < 0) -1 else 1
         while (i in 0..63) { if (Song.plays(ch, song.instrType(i))) return i; i += dir }
-        if (from + step in 0..63) say("A,A: NEW INSTRUMENT")
-        return from
+        if (step < 0 || song.instrUntouched(from)) return from
+        val free = song.freeInstr()
+        if (free < 0) { say("NONE LEFT"); return from }
+        song.resetInstr(free, Song.CHANNEL_TYPE[ch])
+        say("NEW ${TYPES[Song.CHANNEL_TYPE[ch]]} INSTR ${hex(free)}")
+        return free
     }
 
     private fun insert(c: Cell) {
@@ -578,15 +595,15 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         val free = when (c.kind) {
             Kind.CHAIN -> { song[c.addr] = NONE; song.freeChain() }
             Kind.PHRASE -> { song[c.addr] = NONE; song.freePhrase() }
-            Kind.INSTR -> { song[c.addr] = NONE; song.freeInstr() }
+            Kind.INSTR -> { song[c.addr] = NONE; song.freeInstr(swapFrom) }
             Kind.TABLEREF -> { song[c.addr] = NONE; song.freeTable() }
             else -> return remember(c)
         }
-        if (free < 0) return say("NONE LEFT")
+        if (free < 0) { if (swapFrom >= 0 && c.kind == Kind.INSTR) song[c.addr] = swapFrom; return say("NONE LEFT") }
         if (c.kind == Kind.INSTR) song.resetInstr(free, Song.CHANNEL_TYPE[ch])
         song[c.addr] = free
         remember(c)
-        say("NEW " + hex(free))
+        say(if (c.kind == Kind.INSTR) "NEW ${TYPES[Song.CHANNEL_TYPE[ch]]} INSTR ${hex(free)}" else "NEW " + hex(free))
     }
 
     private fun remember(c: Cell) {
@@ -1059,7 +1076,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             arrayOf("MAKING A SONG",
                 "!1 SONG", "A,A MAKES A CHAIN.", "4 COLUMNS PLAY AS", "4 CHANNELS", "!2 CHAIN",
                 "A,A MAKES A PHRASE.", "PLAYS TOP TO BOTTOM", "!3 PHRASE", "PUT IN NOTES.", "4 ROWS = ONE BEAT",
-                "!4 INST", "SHAPE THE SOUND", "!5 TABL", "TINY SEQUENCE THAT", "RUNS IN EACH NOTE"),
+                "!4 INST", "SHAPE THE SOUND.", "A,A ON NUMBER: NEW", "!5 TABL", "TINY SEQUENCE THAT", "RUNS IN EACH NOTE"),
             arrayOf("WAVE SOUNDS",
                 "!1 PUT A NOTE ON WAV", "PU1, PU2 = SQUARES,", "NOI = NOISE, WAV =", "WAVES OR DRUM KITS",
                 "!2 INST, TYPE WAVE", "SYNTH PICKS 1 OF 16", "SETS OF 16 WAVES. A", "NOTE RUNS THROUGH",
