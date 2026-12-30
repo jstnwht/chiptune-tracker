@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Chiptune Tracker</string>
+    <color name="ink">#0F1A10</color>
+    <style name="App" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+    </style>
+</resources>

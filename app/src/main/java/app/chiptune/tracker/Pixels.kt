@@ -1,0 +1,50 @@
+package app.chiptune.tracker
+
+/** The 160 by 200 pixel picture that the tracker draws itself on, with its own 5x7 font. */
+class Pixels {
+    val px = IntArray(W * H)
+
+    fun rect(x: Int, y: Int, w: Int, h: Int, c: Int) {
+        for (j in y.coerceAtLeast(0) until (y + h).coerceAtMost(H))
+            for (i in x.coerceAtLeast(0) until (x + w).coerceAtMost(W)) px[j * W + i] = c
+    }
+
+    /** Draws text at a character cell: 20 columns of 8 pixels, 20 rows of 10 pixels. */
+    fun text(col: Int, row: Int, s: String, fg: Int, bg: Int? = null) {
+        if (bg != null) rect(col * CW - 1, row * CH, s.length * CW + 1, CH, bg)
+        s.forEachIndexed { i, c -> glyph(col * CW + i * CW + 1, row * CH + 1, c, fg) }
+    }
+
+    private fun glyph(x: Int, y: Int, c: Char, fg: Int) {
+        val g = c.code - 32
+        if (g !in 0..63) return
+        for (i in 0 until 5) for (j in 0 until 8)
+            if (bit(g, i, j) && x + i < W && y + j < H) px[(y + j) * W + x + i] = fg
+    }
+
+    companion object {
+        const val W = 160
+        const val H = 200
+        const val CW = 8
+        const val CH = 10
+
+        /**
+         * Five column bytes for each character from space to underscore, lowest bit on top. From the Adafruit GFX
+         * Library, Copyright (c) 2012 Adafruit Industries, BSD 2-Clause (see licenses/).
+         */
+        private const val FONT =
+            "000000000000005F00000007000700147F147F14242A7F2A12231308646236495620500008070300001C2241000041221C00" +
+            "2A1C7F1C2A08083E08080080703000080808080800006060002010080402" +
+            "3E5149453E00427F400072494949462141494D331814127F1027454545393C4A49493141211109073649494936464949291E" +
+            "0000140000004034000000081422411414141414004122140802015909063E415D594E" +
+            "7C1211127C7F494949363E414141227F4141413E7F494949417F090909013E414151737F0808087F00417F41002040413F01" +
+            "7F081422417F404040407F021C027F7F0408107F3E4141413E7F090909063E4151215E7F09192946264949493203017F0103" +
+            "3F4040403F1F2040201F3F4038403F63140814630304780403615949" + "4D43" +
+            "007F4141410204081020004141417F04020102044040404040"
+
+        fun bit(glyph: Int, col: Int, row: Int): Boolean {
+            val p = (glyph * 5 + col) * 2
+            return (FONT.substring(p, p + 2).toInt(16) shr row) and 1 != 0
+        }
+    }
+}

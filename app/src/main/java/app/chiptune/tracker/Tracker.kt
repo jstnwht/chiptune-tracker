@@ -1,0 +1,968 @@
+package app.chiptune.tracker
+
+import app.chiptune.tracker.Song.Companion.NONE
+
+enum class Btn { UP, DOWN, LEFT, RIGHT, A, B, SELECT, START }
+
+/** Laid out as two rows of five; SELECT with a direction moves around this map. */
+enum class Screen(val tab: String) {
+    PROJECT("PROJ"), FILES("FILE"), GROOVE("GROV"), SYNTH("SYNT"), WAVE("WAVE"),
+    SONG("SONG"), CHAIN("CHAN"), PHRASE("PHRS"), INSTR("INST"), TABLE("TABL"),
+    HELP("HELP")
+}
+
+/** What the tracker needs from the phone. */
+interface Host {
+    fun listSongs(): List<String>
+    fun loadSong(name: String): ByteArray?
+    fun saveSong(name: String, data: ByteArray): Boolean
+    fun deleteSong(name: String)
+    fun askText(title: String, initial: String, max: Int, done: (String) -> Unit)
+    fun confirm(message: String, yes: () -> Unit)
+    fun exportWav()
+    fun exportSong()
+    fun importSong()
+    fun themeChanged()
+}
+
+/** All tracker behavior and drawing, free of Android code. */
+class Tracker(val song: Song, private val engine: Engine, private val host: Host) {
+
+    class Theme(val name: String, val bg: Int, val fg: Int, val dim: Int, val stripe: Int, val accent: Int, val body: Int)
+
+    enum class Kind { CHAIN, PHRASE, NOTE, INSTR, CMD, HEX, TABLEREF, NUM, CHOICE, WAVE, ACTION }
+
+    /** One editable spot on a screen, backed by one byte of the song unless it is an action. */
+    class Cell(
+        val col: Int, val row: Int, val kind: Kind, val addr: Int = -1,
+        val label: String = "", val max: Int = 255, val choices: Array<String>? = null,
+        val text: String? = null, val w: Int = 2, val help: String = "",
+        val onEdit: ((Int) -> Unit)? = null, val action: (() -> Unit)? = null,
+    )
+
+    var screen = Screen.SONG; private set
+    var theme = 0
+    var dirty = false; private set
+    private val held = java.util.EnumSet.noneOf(Btn::class.java)
+
+    private var ch = 0
+    private var songRow = 0
+    private var songTop = 0
+    private var chain = 0
+    private var phrase = 0
+    private var instr = 0
+    private var table = 0
+    private var groove = 0
+    private var synth = 0
+    private var frame = 0
+    private var fileTop = 0
+    private var helpPage = 0
+    private val curRow = IntArray(Screen.entries.size)
+    private val curCol = IntArray(Screen.entries.size)
+
+    // The values that A puts into an empty spot.
+    private var lastChain = 0
+    private var lastPhrase = 0
+    private var lastNote = 25
+    private var lastInstr = 0
+    private var lastCmd = 1
+    private val lastVal = IntArray(32)
+    private var lastTable = 0
+
+    private var insertAddr = -1
+    private var insertTime = 0L
+    private var previewing = -1
+
+    private var markRow = -1
+    private var markCol = -1
+    private var markStage = 0
+    private var clip: List<List<Pair<Kind, Int>>> = emptyList()
+
+    private var before: ByteArray? = null
+    private val undo = ArrayDeque<ByteArray>()
+    private val redo = ArrayDeque<ByteArray>()
+
+    private var message = ""
+    private var messageTime = 0L
+    private var files: List<String> = emptyList()
+
+    var clock: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    // ================================ input ==============================================
+
+    fun press(b: Btn, repeat: Boolean = false) {
+        if (held.isEmpty()) before = song.d.copyOf()
+        held.add(b)
+        val sel = Btn.SELECT in held; val a = Btn.A in held; val bb = Btn.B in held
+        when (b) {
+            Btn.UP, Btn.DOWN, Btn.LEFT, Btn.RIGHT -> {
+                val dx = if (b == Btn.LEFT) -1 else if (b == Btn.RIGHT) 1 else 0
+                val dy = if (b == Btn.UP) -1 else if (b == Btn.DOWN) 1 else 0
+                when {
+                    sel -> if (!repeat) navigate(dx, dy)
+                    a && bb -> {}
+                    a -> edit(dx, dy)
+                    bb && markRow < 0 -> browse(dx, dy)
+                    else -> move(dx, dy)
+                }
+            }
+            Btn.A -> if (!repeat) when {
+                sel && markRow >= 0 -> { endMark(); cloneUnderCursor() }
+                sel -> paste()
+                bb -> cut()
+                else -> { endMark(); activate() }
+            }
+            Btn.B -> if (!repeat) when {
+                sel -> mark()
+                a -> cut()
+                markRow >= 0 -> { copy(); endMark(); say("COPIED") }
+                screen == Screen.HELP -> goTo(Screen.PHRASE)
+            }
+            Btn.START -> if (!repeat) startStop(sel)
+            Btn.SELECT -> {}
+        }
+    }
+
+    fun release(b: Btn) {
+        held.remove(b)
+        if (b == Btn.A && previewing >= 0) { engine.previewOff(previewing); previewing = -1 }
+        if (held.isEmpty()) commit()
+    }
+
+    fun releaseAll() { for (b in Btn.entries) if (b in held) release(b) }
+
+    /** Closes one editing gesture, making it a single undo step. */
+    private fun commit() {
+        val was = before ?: return
+        before = null
+        if (was.contentEquals(song.d)) return
+        undo.addLast(was)
+        if (undo.size > 100) undo.removeFirst()
+        redo.clear()
+        dirty = true
+    }
+
+    /** Runs a change that arrives outside a button press, such as a typed name. */
+    fun change(f: () -> Unit) { before = song.d.copyOf(); f(); commit() }
+
+    fun undo() = swap(undo, redo, "UNDO")
+    fun redo() = swap(redo, undo, "REDO")
+
+    private fun swap(from: ArrayDeque<ByteArray>, to: ArrayDeque<ByteArray>, what: String) {
+        releaseAll()
+        val b = from.removeLastOrNull() ?: return say("NOTHING TO $what")
+        to.addLast(song.d.copyOf())
+        System.arraycopy(b, 0, song.d, 0, Song.SIZE)
+        dirty = true
+        endMark()
+        say(what)
+    }
+
+    fun say(s: String) { message = s; messageTime = clock() }
+
+    fun markSaved() { dirty = false }
+
+    // ================================ screens ============================================
+
+    private var row: Int
+        get() = if (screen == Screen.SONG) songRow else curRow[screen.ordinal]
+        set(v) { if (screen == Screen.SONG) songRow = v else curRow[screen.ordinal] = v }
+    private var col: Int
+        get() = if (screen == Screen.SONG) ch else curCol[screen.ordinal]
+        set(v) { if (screen == Screen.SONG) ch = v else curCol[screen.ordinal] = v }
+
+    private val rowCount get() = when (screen) {
+        Screen.SONG -> 256
+        Screen.CHAIN, Screen.PHRASE, Screen.TABLE, Screen.GROOVE -> 16
+        Screen.HELP -> 0
+        else -> cells().size
+    }
+
+    /** The cells of row [r] on a grid screen. */
+    private fun gridRow(r: Int): List<Cell> = when (screen) {
+        Screen.SONG -> List(4) { Cell(3 + it * 3, 2 + r - songTop, Kind.CHAIN, Song.SONG + r * 4 + it, help = "CHAIN") }
+        Screen.CHAIN -> {
+            val a = Song.CHAIN + (chain * 16 + r) * 2
+            listOf(Cell(3, 2 + r, Kind.PHRASE, a, help = "PHRASE"),
+                Cell(7, 2 + r, Kind.HEX, a + 1, help = "TRANSPOSE SEMITONES"))
+        }
+        Screen.PHRASE -> {
+            val a = Song.PHRASE + (phrase * 16 + r) * 4
+            listOf(Cell(2, 2 + r, Kind.NOTE, a, w = 3, help = "NOTE"),
+                Cell(6, 2 + r, Kind.INSTR, a + 1, help = "INSTRUMENT"),
+                Cell(9, 2 + r, Kind.CMD, a + 2, w = 1), Cell(11, 2 + r, Kind.HEX, a + 3))
+        }
+        Screen.TABLE -> {
+            val a = Song.TABLE + (table * 16 + r) * 6
+            listOf(Cell(2, 2 + r, Kind.HEX, a, help = "VOLUME / ENVELOPE"),
+                Cell(5, 2 + r, Kind.HEX, a + 1, help = "TRANSPOSE SEMITONES"),
+                Cell(8, 2 + r, Kind.CMD, a + 2, w = 1), Cell(9, 2 + r, Kind.HEX, a + 3),
+                Cell(12, 2 + r, Kind.CMD, a + 4, w = 1), Cell(13, 2 + r, Kind.HEX, a + 5))
+        }
+        Screen.GROOVE -> listOf(Cell(4, 2 + r, Kind.HEX, Song.GROOVE + groove * 16 + r, help = "TICKS PER ROW, 0=END"))
+        else -> emptyList()
+    }
+
+    private val isGrid get() = screen == Screen.SONG || screen == Screen.CHAIN || screen == Screen.PHRASE ||
+        screen == Screen.TABLE || screen == Screen.GROOVE
+
+    private fun cells(): List<List<Cell>> = when (screen) {
+        Screen.INSTR -> instrCells()
+        Screen.SYNTH -> synthCells()
+        Screen.PROJECT -> projectCells()
+        Screen.FILES -> fileCells()
+        Screen.WAVE -> listOf(List(32) {
+            Cell(0, 0, Kind.WAVE, Song.WAVE + (synth * 16 + frame) * 32 + it, max = 15, help = "DRAW WITH A FINGER")
+        })
+        else -> emptyList()
+    }
+
+    private fun field(r: Int, label: String, kind: Kind, addr: Int, max: Int = 255, choices: Array<String>? = null,
+                      help: String = "", onEdit: ((Int) -> Unit)? = null) =
+        Cell(9, r, kind, addr, label, if (choices != null) choices.size - 1 else max, choices, w = 5, help = help, onEdit = onEdit)
+
+    private fun instrCells(): List<List<Cell>> {
+        val a = Song.INSTR + instr * 16
+        val type = song[a] and 3
+        val l = ArrayList<Cell>()
+        fun add(label: String, kind: Kind, at: Int, max: Int = 255, choices: Array<String>? = null, help: String = "") {
+            l += field(3 + l.size, label, kind, a + at, max, choices, help)
+        }
+        l += Cell(9, 2, Kind.ACTION, label = "NAME", text = song.instrName(instr).ifEmpty { "-----" }, w = 5,
+            help = "A: TYPE A NAME", action = {
+                val i = instr
+                host.askText("Instrument name", song.instrName(i), 5) { change { song.setInstrName(i, it) } }
+            })
+        l += Cell(9, 3, Kind.CHOICE, a, "TYPE", 3, TYPES, w = 5, help = "SOUND TYPE", onEdit = { song.resetInstr(instr, it) })
+        when (type) {
+            Song.T_PULSE -> {
+                l += field(4, "ENV", Kind.HEX, a + Song.I_ENV, help = "X VOL,1-7 DN,9-F UP")
+                l += field(5, "WAVE", Kind.CHOICE, a + Song.I_SHAPE, choices = DUTIES, help = "PULSE WIDTH")
+                l += field(6, "SWEEP", Kind.HEX, a + Song.I_SWEEP, help = "X TIME,1-7 DN 9-F UP")
+            }
+            Song.T_WAVE -> {
+                l += field(4, "VOLUME", Kind.CHOICE, a + Song.I_ENV, choices = VOLS)
+                l += field(5, "SYNTH", Kind.NUM, a + Song.I_SHAPE, 15, help = "SET OF 16 WAVES")
+                l += field(6, "PLAY", Kind.CHOICE, a + Song.I_WPLAY, choices = PLAYS, help = "HOW FRAMES ADVANCE")
+                l += field(7, "SPEED", Kind.HEX, a + Song.I_WSPD, help = "TICKS PER FRAME")
+                l += field(8, "LENGTH", Kind.NUM, a + Song.I_WLEN, 15, help = "LAST FRAME")
+            }
+            Song.T_KIT -> l += field(4, "VOLUME", Kind.CHOICE, a + Song.I_ENV, choices = VOLS)
+            else -> {
+                l += field(4, "ENV", Kind.HEX, a + Song.I_ENV, help = "X VOL,1-7 DN,9-F UP")
+                l += field(5, "NOISE", Kind.CHOICE, a + Song.I_SHAPE, choices = arrayOf("LONG", "SHORT"), help = "SHORT IS METALLIC")
+            }
+        }
+        val first = 3 + l.size - 1
+        val rest = arrayListOf<Cell>()
+        rest += field(first, "KILL", Kind.HEX, a + Song.I_LEN, help = "TICKS TO PLAY, 0=ALL")
+        rest += field(first + 1, "OUTPUT", Kind.CHOICE, a + Song.I_PAN, choices = PANS)
+        rest += field(first + 2, "FINE", Kind.HEX, a + Song.I_FINE, help = "FINETUNE")
+        rest += field(first + 3, "TRANSP", Kind.CHOICE, a + Song.I_TSP, choices = OFFON, help = "FOLLOW TRANSPOSE")
+        if (type != Song.T_KIT) {
+            rest += field(first + 4, "VIB", Kind.HEX, a + Song.I_VIB, help = "SPEED X, DEPTH Y")
+            rest += field(first + 5, "VIB.TY", Kind.CHOICE, a + Song.I_VIBTYPE, choices = VIBS)
+        }
+        rest += field(first + rest.size, "TABLE", Kind.TABLEREF, a + Song.I_TABLE, help = "A,A: NEW TABLE")
+        rest += field(first + rest.size, "TB.SPD", Kind.HEX, a + Song.I_TBLSPD, help = "TICKS/ROW 0=PER NOTE")
+        l += rest
+        return l.map { listOf(it) }
+    }
+
+    private fun synthCells(): List<List<Cell>> {
+        val a = Song.SYNTH + synth * 16
+        val regen: (Int) -> Unit = { Synth.generate(song, synth) }
+        fun f(r: Int, label: String, at: Int, help: String = "", choices: Array<String>? = null) =
+            listOf(field(r, label, if (choices != null) Kind.CHOICE else Kind.HEX, a + at, choices = choices, help = help, onEdit = regen))
+        return listOf(
+            f(2, "SHAPE", Song.SY_SHAPE, choices = Synth.SHAPES),
+            f(3, "FILTER", Song.SY_FILTER, choices = Synth.FILTERS),
+            listOf(field(4, "RESO", Kind.NUM, a + Song.SY_RES, 15, help = "RESONANCE", onEdit = regen)),
+            f(5, "DIST", Song.SY_DIST, "OVER VOLUME 10", Synth.DISTS),
+            f(7, "VOLUME", Song.SY_START_VOL, "START, 10=NORMAL"),
+            f(8, "CUTOFF", Song.SY_START_CUT, "START"),
+            f(9, "WARP", Song.SY_START_WARP, "START"),
+            f(11, "VOLUME", Song.SY_END_VOL, "END, 10=NORMAL"),
+            f(12, "CUTOFF", Song.SY_END_CUT, "END"),
+            f(13, "WARP", Song.SY_END_WARP, "END"),
+        )
+    }
+
+    private fun projectCells(): List<List<Cell>> = listOf(
+        listOf(Cell(9, 2, Kind.HEX, Song.TEMPO, "TEMPO", text = "${song.bpm}", w = 5, help = "BEATS PER MINUTE")),
+        listOf(field(3, "TRANSP", Kind.HEX, Song.TRANSPOSE, help = "WHOLE SONG, SEMITONES")),
+        listOf(field(4, "VOLUME", Kind.NUM, Song.MASTER, 7)),
+        listOf(Cell(9, 6, Kind.CHOICE, label = "COLOR", max = THEMES.size - 1, text = THEMES[theme].name, w = 5,
+            onEdit = { theme = (theme + it).mod(THEMES.size); host.themeChanged() })),
+        listOf(Cell(1, 8, Kind.ACTION, text = "HELP: CONTROLS", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP) })),
+    )
+
+    private fun fileCells(): List<List<Cell>> {
+        fun act(r: Int, t: String, help: String, f: () -> Unit) =
+            listOf(Cell(1, r, Kind.ACTION, text = t, w = 14, help = help, action = f))
+        val top = listOf(
+            act(2, "SAVE", "A: SAVE " + song.name.take(12)) { save(song.name) },
+            act(3, "SAVE AS...", "A: SAVE A COPY") {
+                host.askText("Save as", if (song.name == "UNTITLED") "" else song.name, 16) { n ->
+                    if (n.isNotBlank()) { change { song.name = n.trim() }; save(song.name) }
+                }
+            },
+            act(4, "NEW SONG", "A: START EMPTY") { replaceSong { song.clear() } },
+            act(5, "EXPORT WAV", "A: MAKE AUDIO FILE") { host.exportWav() },
+            act(6, "EXPORT SONG", "A: MAKE SONG FILE") { host.exportSong() },
+            act(7, "OPEN FILE", "A: OPEN SONG FILE") { host.importSong() },
+        )
+        return top + files.mapIndexed { i, n ->
+            act(10 + i - fileTop, n, "A: LOAD  B+A: DELETE") {
+                val b = host.loadSong(n)
+                if (b == null || !openBytes(b)) say("CAN'T READ SONG")
+            }
+        }
+    }
+
+    private fun save(name: String) {
+        val go = {
+            if (host.saveSong(name, song.toBytes())) { dirty = false; say("SAVED") } else say("SAVING FAILED")
+            files = host.listSongs()
+        }
+        if (name != currentFile && name in host.listSongs())
+            host.confirm("Replace the saved song “$name”?") { go(); currentFile = name }
+        else { go(); currentFile = name }
+    }
+
+    /** The saved song that is open, which SAVE may replace without asking. */
+    var currentFile = ""
+
+    fun openBytes(b: ByteArray): Boolean {
+        val s = Song()
+        if (!s.fromBytes(b)) return false
+        replaceSong { System.arraycopy(s.d, 0, song.d, 0, Song.SIZE) }
+        currentFile = song.name
+        return true
+    }
+
+    private fun replaceSong(f: () -> Unit) {
+        engine.stop()
+        val inGesture = before != null
+        if (inGesture) f() else change(f)
+        currentFile = ""
+        songRow = 0; songTop = 0; ch = 0
+        chain = song[Song.SONG].let { if (it == NONE) 0 else it }
+        phrase = song[Song.CHAIN + chain * 32].let { if (it == NONE) 0 else it }
+        instr = 0; table = 0; synth = 0; frame = 0; groove = 0
+        lastChain = chain; lastPhrase = phrase; lastInstr = 0
+        screen = Screen.SONG
+        say("UNDO GOES BACK")
+    }
+
+    fun goTo(s: Screen) {
+        endMark()
+        if (s == screen) return
+        val c = cursorCell()
+        val v = if (c != null && c.addr >= 0) song[c.addr] else NONE
+        // Moving to the right follows whatever is under the cursor.
+        when {
+            screen == Screen.SONG && (s == Screen.CHAIN || s == Screen.PHRASE) && v != NONE -> {
+                chain = v
+                if (s == Screen.PHRASE) phraseOfChain(0)
+            }
+            screen == Screen.CHAIN && s == Screen.PHRASE -> phraseOfChain(row)
+            screen == Screen.PHRASE && s == Screen.INSTR -> instr = instrAtCursor()
+            screen == Screen.PHRASE && s == Screen.TABLE -> {
+                val a = Song.PHRASE + (phrase * 16 + row) * 4
+                val t = song[Song.INSTR + instrAtCursor() * 16 + Song.I_TABLE]
+                if (song[a + 2] == Cmd.id('A') && song[a + 3] < 32) table = song[a + 3]
+                else if (t != NONE) table = t
+            }
+            screen == Screen.PHRASE && s == Screen.GROOVE -> {
+                val a = Song.PHRASE + (phrase * 16 + row) * 4
+                if (song[a + 2] == Cmd.id('G')) groove = song[a + 3] and 31
+            }
+            screen == Screen.INSTR && s == Screen.TABLE ->
+                song[Song.INSTR + instr * 16 + Song.I_TABLE].let { if (it != NONE) table = it }
+            screen == Screen.INSTR && (s == Screen.SYNTH || s == Screen.WAVE) ->
+                if (song[Song.INSTR + instr * 16] == Song.T_WAVE) synth = song[Song.INSTR + instr * 16 + Song.I_SHAPE] and 15
+        }
+        if (s == Screen.FILES) files = host.listSongs()
+        screen = s
+        if (s != Screen.HELP) row = row.coerceIn(0, rowCount - 1)
+    }
+
+    private fun phraseOfChain(r: Int) {
+        val p = song[Song.CHAIN + (chain * 16 + r) * 2]
+        if (p != NONE) { phrase = p; curRow[Screen.CHAIN.ordinal] = r }
+    }
+
+    private fun instrAtCursor(): Int {
+        for (r in curRow[Screen.PHRASE.ordinal] downTo 0)
+            song[Song.PHRASE + (phrase * 16 + r) * 4 + 1].let { if (it != NONE) return it }
+        return lastInstr
+    }
+
+    private fun navigate(dx: Int, dy: Int) {
+        if (screen == Screen.HELP) return goTo(Screen.PROJECT)
+        val x = screen.ordinal % 5 + dx; val y = screen.ordinal / 5 + dy
+        if (x in 0..4 && y in 0..1) goTo(Screen.entries[y * 5 + x])
+    }
+
+    // ================================ cursor =============================================
+
+    private fun rowCells(r: Int) = if (isGrid) gridRow(r) else cells().getOrElse(r) { emptyList() }
+    private fun cursorCell(): Cell? = if (screen == Screen.HELP) null else rowCells(row).getOrNull(col)
+
+    private fun move(dx: Int, dy: Int) {
+        if (screen == Screen.HELP) { helpPage = (helpPage + dx + dy).mod(HELP.size); return }
+        val n = rowCount
+        row = if (screen == Screen.SONG) (row + dy).coerceIn(0, 255) else (row + dy).mod(n)
+        val w = rowCells(row).size
+        col = if (screen == Screen.WAVE) (col + dx).mod(w) else (col + dx).coerceIn(0, w - 1)
+        scroll()
+    }
+
+    private fun scroll() {
+        if (screen == Screen.SONG) songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow)
+        if (screen == Screen.FILES) fileTop = if (row < 6) 0 else fileTop.coerceIn((row - 6 - 7).coerceAtLeast(0), row - 6)
+    }
+
+    /** B with a direction: jump to neighboring chains, phrases, channels or numbers. */
+    private fun browse(dx: Int, dy: Int) {
+        when (screen) {
+            Screen.SONG -> { songRow = (songRow + dy * 16).coerceIn(0, 255); ch = (ch + dx).coerceIn(0, 3); scroll() }
+            Screen.CHAIN -> {
+                val r = songRow + dy; val c = ch + dx
+                if (r in 0..255 && c in 0..3) {
+                    val v = song[Song.SONG + r * 4 + c]
+                    if (v != NONE) { songRow = r; ch = c; chain = v; scrollSong() }
+                }
+            }
+            Screen.PHRASE -> if (dx != 0) {
+                val c = ch + dx
+                if (c in 0..3) {
+                    val v = song[Song.SONG + songRow * 4 + c]
+                    if (v != NONE) { ch = c; chain = v; phraseOfChain(0) }
+                }
+            } else {
+                val r = curRow[Screen.CHAIN.ordinal] + dy
+                if (r in 0..15) phraseOfChain(r)
+            }
+            Screen.INSTR -> instr = (instr + dx - dy * 16).mod(64)
+            Screen.TABLE -> table = (table + dx - dy * 16).mod(32)
+            Screen.GROOVE -> groove = (groove + dx - dy * 16).mod(32)
+            Screen.SYNTH -> synth = (synth + dx - dy).mod(16)
+            Screen.WAVE -> { frame = (frame + dx).mod(16); synth = (synth - dy).mod(16) }
+            else -> move(dx, dy)
+        }
+        if (screen == Screen.INSTR) row = row.coerceAtMost(rowCount - 1)
+    }
+
+    private fun scrollSong() { songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow) }
+
+    // ================================ editing ============================================
+
+    private fun emptyValue(k: Kind) = when (k) {
+        Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> NONE
+        else -> 0
+    }
+
+    private fun isEmpty(c: Cell) = when (c.kind) {
+        Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> song[c.addr] == NONE
+        Kind.NOTE, Kind.CMD -> song[c.addr] == 0
+        else -> false
+    }
+
+    /** A by itself. */
+    private fun activate() {
+        val c = cursorCell() ?: run {
+            if (screen == Screen.HELP) helpPage = (helpPage + 1) % HELP.size
+            return
+        }
+        if (c.action != null) return c.action.invoke()
+        if (c.addr < 0) return
+        val again = insertAddr == c.addr && clock() - insertTime < 450
+        insertAddr = -1
+        if (isEmpty(c)) {
+            insert(c)
+            insertAddr = c.addr; insertTime = clock()
+        } else if (again) insertNew(c)
+        else remember(c)
+        hear(c)
+    }
+
+    private fun insert(c: Cell) {
+        when (c.kind) {
+            Kind.CHAIN -> song[c.addr] = lastChain
+            Kind.PHRASE -> song[c.addr] = lastPhrase
+            Kind.INSTR -> song[c.addr] = lastInstr
+            Kind.TABLEREF -> song[c.addr] = lastTable
+            Kind.CMD -> { song[c.addr] = lastCmd; song[c.addr + 1] = lastVal[lastCmd] }
+            Kind.NOTE -> {
+                song[c.addr] = lastNote
+                if (song[c.addr + 1] == NONE) song[c.addr + 1] = lastInstr
+            }
+            else -> {}
+        }
+    }
+
+    /** A pressed twice: use the next free chain, phrase, instrument or table. */
+    private fun insertNew(c: Cell) {
+        val free = when (c.kind) {
+            Kind.CHAIN -> { song[c.addr] = NONE; song.freeChain() }
+            Kind.PHRASE -> { song[c.addr] = NONE; song.freePhrase() }
+            Kind.INSTR -> { song[c.addr] = NONE; song.freeInstr() }
+            Kind.TABLEREF -> { song[c.addr] = NONE; song.freeTable() }
+            else -> return remember(c)
+        }
+        if (free < 0) return say("NONE LEFT")
+        if (c.kind == Kind.INSTR) song.resetInstr(free, intArrayOf(0, 0, 1, 3)[ch])
+        song[c.addr] = free
+        remember(c)
+        say("NEW " + hex(free))
+    }
+
+    private fun remember(c: Cell) {
+        if (c.addr < 0) return
+        val v = song[c.addr]
+        when (c.kind) {
+            Kind.CHAIN -> if (v != NONE) lastChain = v
+            Kind.PHRASE -> if (v != NONE) lastPhrase = v
+            Kind.INSTR -> if (v != NONE) lastInstr = v
+            Kind.TABLEREF -> if (v != NONE) lastTable = v
+            Kind.CMD -> if (v != 0) { lastCmd = v; lastVal[v] = song[c.addr + 1] }
+            Kind.NOTE -> if (v != 0) {
+                lastNote = v
+                song[c.addr + 1].let { if (it != NONE) lastInstr = it }
+            }
+            Kind.HEX -> if (screen == Screen.PHRASE || screen == Screen.TABLE && col > 1)
+                song[c.addr - 1].let { if (it in 1 until lastVal.size) lastVal[it] = v }
+            else -> {}
+        }
+    }
+
+    /** A with a direction: change the value under the cursor. */
+    private fun edit(dx: Int, dy: Int) {
+        val c = cursorCell() ?: return
+        insertAddr = -1
+        if (c.addr < 0) { c.onEdit?.invoke(if (dx != 0) dx else -dy); return }
+        if (isEmpty(c)) insert(c)
+        else {
+            val v = song[c.addr]
+            val big = when (c.kind) { Kind.NOTE -> 12; Kind.NUM, Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; else -> 16 }
+            val step = dx - dy * big
+            song[c.addr] = when (c.kind) {
+                Kind.NOTE -> (v + step).let { if (it in 1..Song.NOTE_MAX) it else v }
+                Kind.CHAIN -> (v + step).coerceIn(0, 127)
+                Kind.PHRASE -> (v + step).coerceIn(0, 254)
+                Kind.INSTR -> (v + step).coerceIn(0, 63)
+                Kind.TABLEREF -> (v + step).let { if (it < 0) NONE else it.coerceAtMost(31) }
+                Kind.CMD -> (v + step).mod(Cmd.LETTERS.length)
+                Kind.CHOICE -> (v + step).mod(c.max + 1)
+                Kind.NUM, Kind.WAVE -> (v + step).coerceIn(0, c.max)
+                else -> (v + step) and 255
+            }
+            if (c.kind == Kind.CMD) song[c.addr + 1] = lastVal[song[c.addr]]
+        }
+        c.onEdit?.invoke(song[c.addr])
+        remember(c)
+        hear(c)
+    }
+
+    private fun hear(c: Cell) {
+        if (engine.mode != Engine.Mode.STOP) return
+        val a = Song.PHRASE + (phrase * 16 + row) * 4
+        when {
+            screen == Screen.PHRASE && (c.kind == Kind.NOTE || c.kind == Kind.INSTR) && song[a] != 0 -> {
+                engine.preview(ch, song[a], instrAtCursor()); previewing = ch
+            }
+            screen == Screen.INSTR && c.addr >= 0 -> { engine.preview(ch, lastNote, instr); previewing = ch }
+        }
+    }
+
+    // ================================ mark, copy, paste ==================================
+
+    private fun mark() {
+        if (!isGrid) return
+        if (markRow < 0) { markRow = row; markCol = col; markStage = 0; return say("MARK: B COPY") }
+        // Pressing B again while SELECT is held marks the column, then the whole screen.
+        if (screen == Screen.SONG) return
+        markStage++
+        if (markStage == 1) { markRow = 0; row = 15 }
+        else { markRow = 0; markCol = 0; row = 15; col = rowCells(0).size - 1 }
+    }
+
+    private fun endMark() { markRow = -1; markCol = -1 }
+
+    private fun block(): List<List<Cell>> {
+        if (markRow < 0) return listOf(listOfNotNull(cursorCell()?.takeIf { it.addr >= 0 && it.kind != Kind.ACTION }))
+        val c = minOf(markCol, col)..maxOf(markCol, col)
+        return (minOf(markRow, row)..maxOf(markRow, row)).map { r -> gridRow(r).slice(c) }
+    }
+
+    private fun copy() {
+        clip = block().map { r -> r.map { it.kind to song[it.addr] } }
+        if (markRow >= 0) { row = minOf(markRow, row); col = minOf(markCol, col) }
+    }
+
+    /** B and A together: clear, keeping a copy to paste. */
+    private fun cut() {
+        if (screen == Screen.FILES && row >= 6) {
+            val n = files.getOrNull(row - 6) ?: return
+            return host.confirm("Delete the saved song “$n”?") {
+                host.deleteSong(n); files = host.listSongs(); row = row.coerceAtMost(rowCount - 1); scroll()
+            }
+        }
+        val marked = markRow >= 0
+        val cells = block()
+        if (cells.all { it.isEmpty() }) return
+        copy()
+        for (r in cells) for (c in r) {
+            // A single note goes together with its instrument, and a command with its value.
+            if (!marked && c.kind == Kind.NOTE) {
+                clip = listOf(listOf(Kind.NOTE to song[c.addr], Kind.INSTR to song[c.addr + 1]))
+                song[c.addr + 1] = NONE
+            }
+            if (!marked && c.kind == Kind.CMD) {
+                clip = listOf(listOf(Kind.CMD to song[c.addr], Kind.HEX to song[c.addr + 1]))
+                song[c.addr + 1] = 0
+            }
+            if (c.kind != Kind.CHOICE && c.kind != Kind.NUM) song[c.addr] = emptyValue(c.kind)
+            c.onEdit?.takeIf { screen == Screen.SYNTH }?.invoke(song[c.addr])
+        }
+        endMark()
+        engine.previewOff(ch)
+    }
+
+    private fun paste() {
+        if (clip.isEmpty()) return say("NOTHING COPIED")
+        var pasted = false
+        clip.forEachIndexed { i, r ->
+            if (isGrid && row + i >= rowCount || !isGrid && i > 0) return@forEachIndexed
+            val target = rowCells(row + i)
+            r.forEachIndexed { j, (kind, v) ->
+                val c = target.getOrNull(col + j)
+                if (c != null && c.kind == kind && c.addr >= 0) {
+                    song[c.addr] = v; pasted = true
+                    c.onEdit?.takeIf { screen == Screen.SYNTH }?.invoke(v)
+                }
+            }
+        }
+        say(if (pasted) "PASTED" else "DOESN'T FIT HERE")
+    }
+
+    /** Copies the chain, phrase, instrument or table under the cursor to a free number. */
+    private fun cloneUnderCursor() {
+        val c = cursorCell() ?: return
+        if (c.addr < 0 || isEmpty(c)) return
+        val from = song[c.addr]
+        val (to, base, size) = when (c.kind) {
+            Kind.CHAIN -> Triple(song.freeChain(), Song.CHAIN, 32)
+            Kind.PHRASE -> Triple(song.freePhrase(), Song.PHRASE, 64)
+            Kind.INSTR -> Triple(song.freeInstr(), Song.INSTR, 16)
+            Kind.TABLEREF -> Triple(song.freeTable(), Song.TABLE, 96)
+            else -> return say("CAN'T CLONE THIS")
+        }
+        if (to < 0) return say("NONE LEFT")
+        System.arraycopy(song.d, base + from * size, song.d, base + to * size, size)
+        if (c.kind == Kind.INSTR) song.setInstrName(to, song.instrName(from))
+        song[c.addr] = to
+        remember(c)
+        say("CLONED ${hex(from)} TO ${hex(to)}")
+    }
+
+    // ================================ playing ============================================
+
+    private fun startStop(wholeSong: Boolean) {
+        if (engine.mode != Engine.Mode.STOP) return engine.stop()
+        when {
+            wholeSong || screen == Screen.SONG || screen == Screen.PROJECT || screen == Screen.FILES -> {
+                if ((0..3).all { song[Song.SONG + songRow * 4 + it] == NONE }) say("NOTHING ON THIS ROW")
+                engine.playSong(songRow)
+            }
+            screen == Screen.CHAIN -> {
+                if (song[Song.CHAIN + chain * 32] == NONE) say("EMPTY CHAIN")
+                engine.playChain(ch, chain)
+            }
+            else -> engine.playPhrase(ch, phrase, 0)
+        }
+    }
+
+    fun toggleMute(c: Int) { engine.mute[c] = !engine.mute[c] }
+
+    fun solo(c: Int) {
+        val already = (0..3).all { engine.mute[it] == (it != c) }
+        for (i in 0..3) engine.mute[i] = !already && i != c
+    }
+
+    // ================================ touch on the picture ===============================
+
+    /** The channel whose name is at this spot, or -1. */
+    fun channelAt(x: Int, y: Int) =
+        if (screen != Screen.HELP && x >= 15 * 8 && y in 30 until 110) (y - 30) / 20 else -1
+
+    val drawsWave get() = screen == Screen.WAVE
+    val canScroll get() = screen == Screen.SONG
+
+    fun tap(x: Int, y: Int) {
+        if (screen == Screen.HELP) { helpPage = (helpPage + 1) % HELP.size; return }
+        channelAt(x, y).let { if (it >= 0) return toggleMute(it) }
+        if (screen == Screen.WAVE) return
+        val r = y / Pixels.CH
+        val target = if (isGrid) (r - 2 + if (screen == Screen.SONG) songTop else 0).takeIf { r in 2..17 }
+            else cells().indexOfFirst { it.first().row == r }.takeIf { it >= 0 }
+        if (target == null || target >= rowCount) return
+        val cs = rowCells(target)
+        val c = cs.indices.minByOrNull { Math.abs(cs[it].col * 8 + cs[it].w * 4 - x) } ?: return
+        if (target == row && c == col && markRow < 0) { press(Btn.A); release(Btn.A) }
+        else { row = target; col = c; insertAddr = -1 }
+    }
+
+    fun scrollBy(rows: Int) {
+        if (screen != Screen.SONG) return
+        songTop = (songTop + rows).coerceIn(0, 240)
+        songRow = songRow.coerceIn(songTop, songTop + 15)
+    }
+
+    private var drawX = -1; private var drawV = 0
+
+    fun drawWave(x: Int, y: Int, start: Boolean) {
+        if (start) { before = song.d.copyOf(); drawX = -1 }
+        val i = ((x - WX) / 4).coerceIn(0, 31)
+        val v = (15 - (y - WY) / 6).coerceIn(0, 15)
+        val from = if (drawX < 0) i else drawX
+        val a = Song.WAVE + (synth * 16 + frame) * 32
+        val n = Math.abs(i - from)
+        for (k in 0..n) {
+            val p = from + (if (i > from) k else -k)
+            song[a + p] = if (n == 0) v else Math.round(drawV + (v - drawV) * k / n.toFloat())
+        }
+        drawX = i; drawV = v; col = i
+    }
+
+    fun endWave() = commit()
+
+    fun inWave(x: Int, y: Int) = screen == Screen.WAVE && x < WX + 134 && y in WY - 8..WY + 104
+
+    // ================================ drawing ============================================
+
+    fun draw(p: Pixels) {
+        val t = THEMES[theme]
+        p.rect(0, 0, Pixels.W, Pixels.H, t.bg)
+        if (screen == Screen.HELP) return drawHelp(p, t)
+        val title = when (screen) {
+            Screen.SONG -> "SONG"
+            Screen.CHAIN -> "CHAIN ${hex(chain)}"
+            Screen.PHRASE -> "PHRASE ${hex(phrase)}"
+            Screen.INSTR -> "INSTR ${hex(instr)}"
+            Screen.TABLE -> "TABLE ${hex(table)}"
+            Screen.GROOVE -> "GROOVE ${hex(groove)}"
+            Screen.SYNTH -> "SYNTH ${hex1(synth)}"
+            Screen.WAVE -> "WAVE ${hex1(synth)}${hex1(frame)}"
+            Screen.PROJECT -> "PROJECT"
+            else -> "FILES"
+        }
+        p.text(0, 0, title, t.accent)
+        val header = when (screen) {
+            Screen.SONG -> song.name.take(14)
+            Screen.CHAIN -> "   PH  TSP"
+            Screen.PHRASE -> "  NOTE IN CMD"
+            Screen.TABLE -> "  VL TS CMD CMD"
+            Screen.GROOVE -> "    TICKS"
+            Screen.INSTR, Screen.FILES -> ""
+            else -> ""
+        }
+        p.text(0, 1, header, t.dim)
+
+        when {
+            isGrid -> drawGrid(p, t)
+            screen == Screen.WAVE -> drawWaveEditor(p, t)
+            else -> {
+                if (screen == Screen.SYNTH) {
+                    p.text(0, 6, "START", t.dim); p.text(0, 10, "END", t.dim)
+                    p.text(8, 14, "0 5 A F", t.dim)
+                    listOf(0, 5, 10, 15).forEachIndexed { i, f -> miniWave(p, t, 2 + i * 30, 152, f) }
+                }
+                if (screen == Screen.FILES) {
+                    p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim)
+                }
+                cells().forEachIndexed { r, cs ->
+                    val c = cs[0]
+                    if (screen == Screen.FILES && r >= 6 && c.row !in 10..17) return@forEachIndexed
+                    p.text(1, c.row, c.label, t.fg)
+                    val on = r == row
+                    val s = (c.text ?: valueText(c)).take(14)
+                    if (on) p.text(c.col, c.row, s, t.bg, t.accent) else p.text(c.col, c.row, s, t.fg)
+                }
+            }
+        }
+        drawSidebar(p, t)
+        drawStatus(p, t)
+    }
+
+    private fun drawGrid(p: Pixels, t: Theme) {
+        for (i in 0..15) {
+            val r = i + if (screen == Screen.SONG) songTop else 0
+            val y = i + 2
+            if (r % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
+            p.text(0, y, if (screen == Screen.SONG) hex(r) else hex1(r), t.dim)
+            val marked = markRow >= 0 && r in minOf(markRow, row)..maxOf(markRow, row)
+            gridRow(r).forEachIndexed { cI, c ->
+                val inMark = marked && cI in minOf(markCol, col)..maxOf(markCol, col)
+                val cursor = r == row && cI == col
+                val s = valueText(c)
+                when {
+                    cursor -> p.text(c.col, y, s, t.bg, t.accent)
+                    inMark -> p.text(c.col, y, s, t.bg, t.fg)
+                    else -> p.text(c.col, y, s, if (isEmpty(c) || c.kind == Kind.HEX && song[c.addr] == 0) t.dim else t.fg)
+                }
+            }
+            if (engine.mode != Engine.Mode.STOP) for (v in engine.voices) if (v.playing) {
+                val here = when (screen) {
+                    Screen.SONG -> engine.mode == Engine.Mode.SONG && v.songRow == r
+                    Screen.CHAIN -> engine.mode != Engine.Mode.PHRASE && v.chain == chain && v.chainRow == r
+                    Screen.PHRASE -> v.phrase == phrase && v.phraseRow == r
+                    else -> false
+                }
+                if (here) arrow(p, if (screen == Screen.SONG) 18 + v.ch * 24 else 9, y * 10 + 1, t.accent)
+            }
+        }
+    }
+
+    private fun arrow(p: Pixels, x: Int, y: Int, c: Int) { for (i in 0..3) p.rect(x + i, y + i, 1, 7 - i * 2, c) }
+
+    private fun miniWave(p: Pixels, t: Theme, x: Int, y: Int, f: Int) {
+        p.rect(x, y, 28, 24, t.stripe)
+        for (i in 0 until 28) {
+            val v = song[Song.WAVE + (synth * 16 + f) * 32 + i * 32 / 28]
+            p.rect(x + i, y + 22 - v * 22 / 15, 1, 2, t.fg)
+        }
+    }
+
+    private fun drawWaveEditor(p: Pixels, t: Theme) {
+        p.rect(WX, WY, 128, 96, t.stripe)
+        p.rect(WX, WY + 48, 128, 1, t.dim)
+        for (i in 0..31) {
+            val v = song[Song.WAVE + (synth * 16 + frame) * 32 + i]
+            val cur = i == col
+            if (cur) p.rect(WX + i * 4, WY, 4, 96, t.dim)
+            p.rect(WX + i * 4, WY + (15 - v) * 6, 4, 6, if (cur) t.accent else t.fg)
+        }
+        p.text(0, 13, "B+LEFT/RIGHT FRAME", t.dim)
+        p.text(0, 14, "B+UP/DOWN    SYNTH", t.dim)
+        for (f in 0..15) p.rect(f * 10, 155, 8, 8, if (f == frame) t.accent else t.stripe)
+    }
+
+    private fun drawSidebar(p: Pixels, t: Theme) {
+        p.text(16, 0, "T${song.bpm}", t.dim)
+        if (screen == Screen.WAVE) return
+        for (c in 0..3) {
+            val v = engine.voices[c]
+            val y = 3 + c * 2
+            val color = if (engine.mute[c]) t.dim else if (c == ch) t.accent else t.fg
+            p.text(16, y, CHANNELS[c], color)
+            if (engine.mute[c]) p.text(16, y + 1, "MUTE", t.dim)
+            else {
+                p.rect(128, y * 10 + 13, 30, 4, t.stripe)
+                p.rect(128, y * 10 + 13, (v.level * 30).toInt(), 4, t.accent)
+            }
+        }
+        val playing = when (engine.mode) {
+            Engine.Mode.STOP -> "STOP"; Engine.Mode.SONG -> "SONG"
+            Engine.Mode.CHAIN -> "CHN"; Engine.Mode.PHRASE -> "PHR"
+        }
+        p.text(16, 12, playing, if (engine.mode == Engine.Mode.STOP) t.dim else t.accent)
+    }
+
+    private fun drawStatus(p: Pixels, t: Theme) {
+        val c = cursorCell()
+        val help = when {
+            c == null -> ""
+            isGrid && (c.kind == Kind.CMD || c.kind == Kind.HEX && c.help.isEmpty()) -> {
+                val cmd = song[if (c.kind == Kind.CMD) c.addr else c.addr - 1]
+                if (cmd == 0) "COMMAND" else Cmd.HELP[cmd]
+            }
+            screen == Screen.PHRASE && c.kind == Kind.INSTR && song[c.addr] < 64 ->
+                TYPES[song[Song.INSTR + song[c.addr] * 16] and 3] + " " + song.instrName(song[c.addr])
+            else -> c.help
+        }
+        p.text(0, 18, help.take(20), t.dim)
+        if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(20), t.accent)
+        else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
+    }
+
+    private fun drawHelp(p: Pixels, t: Theme) {
+        val page = HELP[helpPage]
+        p.text(0, 0, page[0], t.accent)
+        p.text(17, 0, "${helpPage + 1}/${HELP.size}", t.dim)
+        for (i in 1 until page.size) {
+            val s = page[i]
+            // A line that starts with ! is a control; the text under it says what it does.
+            if (s.startsWith("!")) p.text(0, i + 1, s.substring(1), t.fg) else p.text(1, i + 1, s, t.dim)
+        }
+        p.text(0, 19, "TAP: NEXT   B: CLOSE", t.accent)
+    }
+
+    private fun valueText(c: Cell): String {
+        val v = song[c.addr]
+        return when (c.kind) {
+            Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> if (v == NONE) "--" else hex(v)
+            Kind.NOTE -> {
+                val i = song[c.addr + 1]
+                if (v != 0 && i < 64 && song[Song.INSTR + i * 16] == Song.T_KIT) Kit.NAMES[(v - 1) % 16]
+                else Song.noteName(v)
+            }
+            Kind.CMD -> Cmd.LETTERS[v.coerceIn(0, Cmd.LETTERS.length - 1)].toString()
+            Kind.CHOICE -> c.choices!![v.coerceIn(0, c.max)]
+            Kind.NUM -> hex1(v)
+            else -> hex(v)
+        }
+    }
+
+    companion object {
+        private const val WX = 2
+        private const val WY = 24
+        private const val DIGITS = "0123456789ABCDEF"
+        fun hex1(v: Int) = DIGITS[v and 15].toString()
+        fun hex(v: Int) = hex1(v shr 4) + hex1(v)
+
+        val CHANNELS = arrayOf("PU1", "PU2", "WAV", "NOI")
+        private val TYPES = arrayOf("PULSE", "WAVE", "KIT", "NOISE")
+        private val DUTIES = arrayOf("12.5%", "25%", "50%", "75%")
+        private val VOLS = arrayOf("0", "1", "2", "3")
+        private val PLAYS = arrayOf("ONCE", "LOOP", "PING", "HOLD")
+        private val PANS = arrayOf("NONE", "LEFT", "RIGHT", "BOTH")
+        private val OFFON = arrayOf("OFF", "ON")
+        private val VIBS = arrayOf("TRI", "SAW", "SQUAR")
+
+        private fun rgb(v: Int) = v or (0xFF shl 24)
+        val THEMES = arrayOf(
+            Theme("DMG", rgb(0x0F1A10), rgb(0xC4DE8C), rgb(0x5E7F52), rgb(0x1B2B1B), rgb(0xF2FFB0), rgb(0x272B29)),
+            Theme("PAPER", rgb(0xE8EBD8), rgb(0x23302B), rgb(0x8B9A85), rgb(0xD6DCC2), rgb(0xB3261E), rgb(0xBDBFB4)),
+            Theme("NIGHT", rgb(0x0B1020), rgb(0xD5DCF5), rgb(0x5B668F), rgb(0x161D36), rgb(0xFFB84D), rgb(0x1C2238)),
+            Theme("BERRY", rgb(0x1D0F1E), rgb(0xF5D9E8), rgb(0x86597B), rgb(0x2D1A2F), rgb(0x67E8C3), rgb(0x3A2140)),
+        )
+
+        private val HELP = arrayOf(
+            arrayOf("BASICS",
+                "!D-PAD OR TAP", "MOVE THE CURSOR", "!A", "PUT IN LAST VALUE", "!A, A (EMPTY SPOT)", "USE A NEW NUMBER",
+                "!HOLD A + D-PAD", "CHANGE THE VALUE", "!HOLD B + A", "DELETE", "!START", "PLAY / STOP",
+                "!SELECT + START", "PLAY WHOLE SONG"),
+            arrayOf("MOVING AROUND",
+                "!TABS", "OPEN A SCREEN", "!SELECT + D-PAD", "SAME, BY BUTTON", "!B + D-PAD",
+                "NEXT PHRASE, CHAIN,", "CHANNEL OR NUMBER", "!TAP PU1 PU2 WAV NOI", "MUTE. HOLD: SOLO",
+                "!DRAG ON SONG", "SCROLL", "!DRAG ON WAVE", "DRAW IT"),
+            arrayOf("COPYING",
+                "!SELECT + B", "START MARKING, THEN", "MOVE. AGAIN: MARK", "COLUMN, THEN ALL", "!B", "COPY THE MARK",
+                "!B + A", "CUT THE MARK", "!SELECT + A", "PASTE", "!SELECT + B, THEN A", "CLONE THE NUMBER",
+                "!UNDO", "HOLD FOR REDO"),
+            arrayOf("MAKING A SONG",
+                "!1 SONG", "A,A MAKES A CHAIN.", "4 COLUMNS PLAY AS", "4 CHANNELS", "!2 CHAIN",
+                "A,A MAKES A PHRASE.", "PLAYS TOP TO BOTTOM", "!3 PHRASE", "PUT NOTES IN. 4 ROWS", "ARE ONE BEAT",
+                "!4 INST", "SHAPE THE SOUND.", "KIT TYPE = DRUMS", "!5 TABL", "TINY SEQUENCE THAT", "RUNS IN EACH NOTE"),
+            arrayOf("COMMANDS 1",
+                "!A TABLE", "!B MAYBE PLAY NOTE", "!C CHORD / ARPEGGIO", "!D DELAY NOTE", "!E ENVELOPE", "!F FINETUNE / FRAME",
+                "!G GROOVE", "!H HOP / HFF STOP", "!K KILL NOTE", "!L SLIDE TO NOTE"),
+            arrayOf("COMMANDS 2",
+                "!M MASTER VOLUME", "!O OUTPUT LEFT/RIGHT", "!P PITCH BEND", "!R RETRIGGER", "!S SWEEP", "!T TEMPO",
+                "!V VIBRATO", "!W PULSE WIDTH/WAVE", "!Z RANDOMIZE"),
+        )
+    }
+}

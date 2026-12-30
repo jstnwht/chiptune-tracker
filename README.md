@@ -1,0 +1,144 @@
+# Chiptune Tracker
+
+A four-channel music tracker for Android with a Game Boy style sound. It works like LSDj: you build songs
+from short patterns, using a direction pad and two buttons.
+
+- Two pulse channels, a wave channel and a noise channel. Any instrument can play on any channel.
+- Song, chain, phrase, instrument, table, groove, synth and wave screens
+- 16 built-in drum sounds, and waves you can draw with a finger
+- Undo and redo, copy and paste, saved songs, and WAV export
+- Touch controls, upright or sideways, plus keyboards and game controllers
+
+## Install
+
+1. On an Android phone (Android 7 or newer), download `apk/chiptune-tracker-0.1.apk`.
+2. Open it, and allow installs from unknown sources when asked.
+
+## Your first song
+
+A song is made of **chains**, a chain is made of **phrases**, and a phrase holds 16 rows of notes. The app
+opens with a demo song, so press START to hear it first. Then:
+
+1. Tap FILE, move to NEW SONG and press A.
+2. On the SONG screen, press A twice quickly on an empty spot to make a new chain. The four columns are the
+   four channels, playing at the same time.
+3. Tap CHAN, and press A twice quickly to make a new phrase.
+4. Tap PHRS, and press A to put in a note. Hold A and press the direction pad to change it.
+5. Press START to hear the phrase, and START again to stop.
+6. Tap INST to shape the sound. TYPE picks PULSE, WAVE, KIT (drums) or NOISE.
+7. Tap FILE and choose SAVE AS.
+
+The song you are working on is also kept when you leave the app.
+
+## Controls
+
+| Press | What it does |
+| --- | --- |
+| Direction pad, or tap a cell | Move the cursor |
+| A | Put in the last value, or press the button under the cursor |
+| A twice on an empty spot | Use a new chain, phrase, instrument or table |
+| Hold A + left/right | Change the value by 1 |
+| Hold A + up/down | Change the value by 16, or a note by an octave |
+| Hold B + A | Delete |
+| Hold B + direction pad | Go to the next phrase, chain, channel or number |
+| START | Play or stop what is on the screen |
+| SELECT + START | Play the whole song |
+| SELECT + direction pad, or the tabs | Change screen |
+| SELECT + B | Start marking. Press B again with SELECT held to mark the column, then everything |
+| B, while marking | Copy |
+| SELECT + A | Paste |
+| SELECT + B, then A | Make a separate copy of the chain, phrase, instrument or table under the cursor |
+| UNDO | Undo. Hold it to redo |
+| Tap PU1, PU2, WAV or NOI | Mute the channel. Hold to hear it alone |
+
+On a keyboard: arrow keys, X for A, Z for B, left Shift for SELECT and Enter for START.
+
+## Screens
+
+| Tab | Screen |
+| --- | --- |
+| SONG | Which chains each channel plays. Drag to scroll |
+| CHAN | The phrases in a chain. TSP moves a phrase up or down in semitones |
+| PHRS | Notes, instruments and commands |
+| INST | The sound of an instrument |
+| TABL | A small sequence of volumes, pitches and commands that runs inside each note |
+| PROJ | Tempo, transpose, volume, screen colors and help |
+| FILE | Save, load, new song, WAV export, and song files (`.chip`) in and out |
+| GROV | How many ticks each row lasts, for swing |
+| SYNT | Makes 16 moving waves from a shape and a filter |
+| WAVE | Draw the waves by hand |
+
+## Commands
+
+Numbers are in hexadecimal. X is the first digit and Y the second.
+
+| | Command | Value |
+| --- | --- | --- |
+| A | Table | Table to start, 20 stops it |
+| B | Maybe | X is the chance that the note plays. In a table, the chance of hopping to row Y |
+| C | Chord | Adds X and Y semitones in quick turns |
+| D | Delay | Ticks to wait |
+| E | Envelope | X is the volume, Y 1-7 fades out and 9-F fades in. On waves and kits, volume 0-3 |
+| F | Finetune | On waves, moves to another frame |
+| G | Groove | Groove to use |
+| H | Hop | 0Y goes to row Y of the next phrase, FF stops. In a table, hops X times, or forever with 0 |
+| K | Kill | Ticks until the note stops |
+| L | Slide | Slides to this note over that many ticks |
+| M | Master volume | X left, Y right, 0-7 |
+| O | Output | 1 left, 2 right, 3 both |
+| P | Pitch bend | 01-7F up, 80-FF down |
+| R | Retrigger | X changes the volume, Y is the ticks between hits |
+| S | Sweep | X is the time, Y 1-7 goes down and 9-F up. On noise, changes the pitch |
+| T | Tempo | Beats per minute |
+| V | Vibrato | X speed, Y depth |
+| W | Wave | Pulse width 0-3. On waves, X speed and Y length |
+| Z | Random | Repeats the last command with random changes up to X and Y |
+
+## Building
+
+You need JDK 17 or newer, Gradle 8.14 and the Android SDK (platform 35).
+
+    gradle :app:assembleRelease      # the APK
+    gradle :app:testDebugUnitTest    # the tests
+
+The tests also write screenshots to `app/build/shots`.
+
+To sign releases, put a keystore in `signing/` with a `signing.properties` file that sets `storeFile`,
+`storePassword`, `keyAlias` and `keyPassword`. Git ignores that folder. Without it the APK is unsigned.
+
+| File | What is in it |
+| --- | --- |
+| `Song.kt` | Song data and the `.chip` file format |
+| `Engine.kt`, `Synth.kt` | Sequencer, sound channels, wave synth and drum sounds |
+| `Tracker.kt`, `Pixels.kt` | Screens, editing and drawing |
+| `TrackerView.kt`, `MainActivity.kt`, `Audio.kt` | Touch controls, files and sound output on Android |
+| `Demo.kt` | The song that opens on first launch |
+
+## Sources
+
+- [Little Sound Dj](https://www.littlesounddj.com/) by Johan Kotlinski is the inspiration for the screens,
+  controls and commands. This app has no LSDj code, graphics or sounds, and is not connected with it.
+- [LSDisJ](https://github.com/rbong/LSDisJ), a disassembly project for LSDj, was the reference for song
+  structure, limits and features.
+- [Little Sound Dj effects commands](https://battleofthebits.com/lyceum/View/Little%20Sound%20Dj%20Effects%20Commands)
+  on Battle of the Bits was the reference for what each command does.
+- The 5x7 letters are the classic font from the
+  [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library) (BSD license).
+- "First Light", the demo song in the app, is original.
+- Made with [Kotlin](https://kotlinlang.org/) and the Android SDK, and tested with
+  [JUnit](https://junit.org/junit4/) and [Robolectric](https://robolectric.org/).
+
+## License
+
+Copyright (C) 2026 jstnwht
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Public License, version 3, as published by the Free Software Foundation. It comes with no warranty. See
+`LICENSE` for the full text.
+
+These parts come from others and keep their own licenses:
+
+- The letters in `Pixels.kt` are from the Adafruit GFX Library, Copyright (c) 2012 Adafruit Industries, BSD
+  2-Clause: `licenses/Adafruit-GFX-BSD-2-Clause.txt`
+- The APK contains the Kotlin standard library, Copyright JetBrains s.r.o. and Kotlin contributors, Apache 2.0:
+  `licenses/Kotlin-Apache-2.0.txt`
