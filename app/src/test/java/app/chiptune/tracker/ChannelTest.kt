@@ -64,4 +64,31 @@ class ChannelTest {
         t.undo(); t.undo(); assertFalse(Synth.drawnOn(s, 0))
         e.render(b, 4800); e.render(b, 4800); assertTrue("quiet again", b.maxOf { abs(it.toInt()) } < 5)
     }
+
+    /** The steps of a first song, with the sound running all along as it does on a phone. */
+    @Test fun firstNoteInANewSong() {
+        for (ch in 0..3) for (wait in listOf(1, 7, 50)) {
+            val s = Song(); Demo.fill(s); val e = Engine(s, 48000, 1); val t = Tracker(s, e, FakeHost()); var now = 0L; t.clock = { now }
+            val b = ShortArray(384)
+            fun sound(): Int { var m = 0; repeat(wait) { e.render(b, 192); m = maxOf(m, b.maxOf { abs(it.toInt()) }) }; return m }
+            fun tap(x: Btn): Int { t.press(x); val m = sound(); t.release(x); sound(); return m }
+            sound()
+            t.goTo(Screen.FILES); tap(Btn.DOWN); tap(Btn.DOWN); now += 1000; tap(Btn.A)
+            assertEquals("UNTITLED", s.name)
+            repeat(ch) { tap(Btn.RIGHT) }
+            now += 1000; tap(Btn.A); tap(Btn.A)
+            t.goTo(Screen.CHAIN); now += 1000; tap(Btn.A); tap(Btn.A)
+            t.goTo(Screen.PHRASE); now += 1000
+            val heard = tap(Btn.A)
+            if (wait == 50) assertTrue("channel $ch is heard", heard > 500)
+            t.goTo(Screen.SYNTH); tap(Btn.DOWN); t.press(Btn.A); tap(Btn.RIGHT); t.release(Btn.A); sound()
+        }
+    }
+
+    @Test fun firstWavePreviewIsHeard() {
+        val s = Song(); val e = Engine(s, 48000, 1); val b = ShortArray(384); e.render(b, 192)
+        e.previewSynth(25, 0); var m = 0
+        repeat(20) { e.render(b, 192); m = maxOf(m, b.maxOf { abs(it.toInt()) }) }
+        assertTrue(m > 500)
+    }
 }

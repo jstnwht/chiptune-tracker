@@ -100,6 +100,8 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         if (mode == Mode.STOP) {
             resetSettings()
             voices[ch].preview(note, instr)
+            // The next tick may be a while off, and a note can't sound without a pitch.
+            voices[ch].updatePitch()
         }
     }
 
@@ -108,6 +110,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         if (mode == Mode.STOP) {
             resetSettings()
             voices[2].previewSynth(note, bank, frame)
+            voices[2].updatePitch()
         }
     }
 
@@ -626,7 +629,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         fun sample(fs: Double): Double {
             val target = if (on && !mute[ch]) vol / 15.0 * 0.22 else 0.0
             gain += (target - gain) * GAIN_SMOOTH
-            if (gain < 1e-5 && target == 0.0) return 0.0
+            if (hz <= 0 || gain < 1e-5 && target == 0.0) return 0.0
             return gain * when (type) {
                 Song.T_PULSE -> stepped(hz * 8 / fs, 8) { if (DUTY[duty][it]) 1.0 else -1.0 }
                 Song.T_WAVE -> {
