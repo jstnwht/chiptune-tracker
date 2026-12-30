@@ -1,6 +1,6 @@
 package app.chiptune.tracker
 
-/** The 160 by 200 pixel picture that the tracker draws itself on, with its own 5x7 font. */
+/** The 178 by 200 pixel picture that the tracker draws itself on, with its own 5x7 font. */
 class Pixels {
     val px = IntArray(W * H)
 
@@ -9,11 +9,13 @@ class Pixels {
             for (i in x.coerceAtLeast(0) until (x + w).coerceAtMost(W)) px[j * W + i] = c
     }
 
-    /** Draws text at a character cell: 20 columns of 8 pixels, 20 rows of 10 pixels. */
+    /** Draws text at a character cell: 22 columns of 8 pixels, 20 rows of 10 pixels. */
     fun text(col: Int, row: Int, s: String, fg: Int, bg: Int? = null) {
         if (bg != null) rect(col * CW - 1, row * CH, s.length * CW + 1, CH, bg)
-        s.forEachIndexed { i, c -> glyph(col * CW + i * CW + 1, row * CH + 1, c, fg) }
+        textAt(col * CW, row * CH, s, fg)
     }
+
+    fun textAt(x: Int, y: Int, s: String, fg: Int) = s.forEachIndexed { i, c -> glyph(x + i * CW + 1, y + 1, c, fg) }
 
     private fun glyph(x: Int, y: Int, c: Char, fg: Int) {
         val g = c.code - 32
@@ -23,7 +25,7 @@ class Pixels {
     }
 
     companion object {
-        const val W = 160
+        const val W = 178
         const val H = 200
         const val CW = 8
         const val CH = 10

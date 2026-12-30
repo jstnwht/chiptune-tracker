@@ -60,7 +60,7 @@ class ViewTest {
         tracker.goTo(Screen.PHRASE)
         val a = Song.PHRASE
         // Tap the note on row 1, then tap it again: it is empty, so a note goes in.
-        val s = 6f; val left = (1080 - 960) / 2f; val top = 21.6f
+        val s = 6f; val left = (1080 - Pixels.W * s) / 2f; val top = left + 1
         fun cell(col: Int, row: Int) { val x = left + (col * 8 + 4) * s; val y = top + (row * 10 + 5) * s
             touch(v, MotionEvent.ACTION_DOWN, x, y); touch(v, MotionEvent.ACTION_UP, x, y) }
         assertEquals(0, song[a + 4])

@@ -942,24 +942,25 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     }
 
     private fun drawSidebar(p: Pixels, t: Theme) {
-        p.text(16, 0, "T${song.bpm}", t.dim)
+        p.textAt(SIDE_X, 0, "T${song.bpm}", t.dim)
         if (screen == Screen.WAVE) return
         for (c in 0..3) {
             val v = engine.voices[c]
             val y = 3 + c * 2
             val color = if (engine.mute[c]) t.dim else if (c == ch) t.accent else t.fg
-            p.text(16, y, CHANNELS[c], color)
-            if (engine.mute[c]) p.text(16, y + 1, "MUTE", t.dim)
+            p.textAt(NOTE_X, y * Pixels.CH, v.soundingNote(), t.accent)
+            p.textAt(SIDE_X, y * Pixels.CH, CHANNELS[c], color)
+            if (engine.mute[c]) p.textAt(SIDE_X, (y + 1) * Pixels.CH, "MUTE", t.dim)
             else {
-                p.rect(128, y * 10 + 13, 30, 4, t.stripe)
-                p.rect(128, y * 10 + 13, (v.level * 30).toInt(), 4, t.accent)
+                p.rect(SIDE_X, y * 10 + 13, 30, 4, t.stripe)
+                p.rect(SIDE_X, y * 10 + 13, (v.level * 30).toInt(), 4, t.accent)
             }
         }
         val playing = when (engine.mode) {
             Engine.Mode.STOP -> "STOP"; Engine.Mode.SONG -> "SONG"
             Engine.Mode.CHAIN -> "CHN"; Engine.Mode.PHRASE -> "PHR"
         }
-        p.text(16, 12, playing, if (engine.mode == Engine.Mode.STOP) t.dim else t.accent)
+        p.textAt(SIDE_X, 12 * Pixels.CH, playing, if (engine.mode == Engine.Mode.STOP) t.dim else t.accent)
     }
 
     private fun drawStatus(p: Pixels, t: Theme) {
@@ -986,7 +987,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private fun drawHelp(p: Pixels, t: Theme) {
         val page = HELP[helpPage]
         p.text(0, 0, page[0], t.accent)
-        p.text(17, 0, "${helpPage + 1}/${HELP.size}", t.dim)
+        p.text(19, 0, "${helpPage + 1}/${HELP.size}", t.dim)
         for (i in 1 until page.size) {
             val s = page[i]
             // A line that starts with ! is a control; the text under it says what it does.
@@ -1015,6 +1016,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         private const val ACTIONS = 7 // rows of commands above the list of saved songs
         private const val WAVE_HELP = 4
         private const val WX = 2
+        private const val SIDE_X = 146 // pixel where the channel names and meters start
+        private const val NOTE_X = 120 // pixel where the sounding notes start
         private const val WY = 24
         private const val DIGITS = "0123456789ABCDEF"
         fun hex1(v: Int) = DIGITS[v and 15].toString()

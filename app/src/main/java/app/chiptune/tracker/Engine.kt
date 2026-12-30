@@ -191,6 +191,16 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         @Volatile var phraseRow = 0
         @Volatile var shownNote = 0
         @Volatile var level = 0f
+        @Volatile private var heard = 0
+
+        /** The name of the note that sounds right now, slides and bends included, or nothing in silence. */
+        fun soundingNote(): String = when {
+            level <= 0f || mute[ch] || shownNote == 0 -> ""
+            type == Song.T_KIT -> Kit.NAMES[(shownNote - 1).mod(16)]
+            type == Song.T_NOISE -> Song.noteName(shownNote)
+            else -> Song.noteName(heard)
+        }
+
         var chainTsp = 0
         var wrapped = false
         private var nextRow = 0
@@ -590,6 +600,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
 
         fun updatePitch() {
             if (!on) return
+            heard = pitchNow().roundToInt().coerceIn(1, Song.NOTE_MAX)
             var p = pitchNow() + fine + tableTsp
             if (chord != 0) {
                 val x = chord shr 4; val y = chord and 15

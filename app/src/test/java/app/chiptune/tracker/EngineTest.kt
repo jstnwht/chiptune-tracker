@@ -45,6 +45,27 @@ class EngineTest {
 
     private fun near(want: Double, got: Double) = assertTrue("wanted $want Hz, got $got", abs(got / want - 1) < 0.012)
 
+    @Test fun namesTheSoundingNote() {
+        val s = plain(); s[Song.TEMPO] = 150                        // a row lasts 0.1 s
+        note(s, 0, Demo.note("C-5")); note(s, 2, Demo.note("C-6"), c = 'L', v = 6); note(s, 4, 0, 0xFF, 'K', 0); note(s, 6, Demo.note("F#4"))
+        val e = Engine(s, rate, 1); fun go(sec: Double) = (sec * rate).toInt().let { e.render(ShortArray(it * 2), it) }
+        val v = e.voices[0]
+        assertEquals("", v.soundingNote()); e.playPhrase(0, 0, 2)
+        go(.05); assertEquals("D-5", v.soundingNote())              // two semitones up, from the chain
+        e.mute[0] = true; assertEquals("", v.soundingNote()); e.mute[0] = false
+        go(.2); assertTrue(v.soundingNote(), v.soundingNote() in listOf("G-5", "G#5", "A-5"))   // half way up the slide
+        go(.1); assertEquals("D-6", v.soundingNote())
+        go(.1); assertEquals("", v.soundingNote())                  // killed
+        go(.2); assertEquals("G#4", v.soundingNote())
+        e.stop(); go(.01); assertEquals("", v.soundingNote())
+        // A note that has faded out is no longer shown. Noise and drum samples read as they do in the phrase.
+        s[Song.INSTR + Song.I_ENV] = 0x11; e.playPhrase(0, 0, 0); go(.09); assertEquals("", v.soundingNote()); e.stop()
+        for ((type, ch, want) in listOf(Triple(Song.T_NOISE, 3, "C-5"), Triple(Song.T_KIT, 2, Kit.NAMES[(Demo.note("C-5") - 1) % 16]))) {
+            val k = plain(type); note(k, 0, Demo.note("C-5"))
+            val x = Engine(k, rate, 1); x.playPhrase(ch, 0, 0); x.render(ShortArray(1920), 960); assertEquals(want, x.voices[ch].soundingNote())
+        }
+    }
+
     @Test fun pulseAndWavePitch() {
         val s = plain(); note(s, 0, 25) // C-5
         near(261.6, pitch(play(s, .5), .05, .3))

@@ -78,6 +78,8 @@ in SYNT replaces drawn waves, and UNDO brings them back.
 | UNDO | Undo. Hold it to redo |
 | Tap PU1, PU2, WAV or NOI | Mute the channel. Hold to hear it alone |
 
+While a channel sounds, its note is shown to the left of its name.
+
 On a keyboard: arrow keys, X for A, Z for B, left Shift for SELECT and Enter for START.
 
 ## Screens
