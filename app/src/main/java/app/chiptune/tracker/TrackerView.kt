@@ -43,6 +43,8 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
     private val fingers = HashMap<Int, Finger>()
     private val holders = HashMap<Btn, Int>()
 
+    private val redraw = Runnable { invalidate() }
+
     private val repeater = object : Runnable {
         var dir: Btn? = null
         override fun run() {
@@ -131,6 +133,11 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
         invalidate()
     }
 
+    /** Where the controls are, for tests. */
+    internal fun spots(): Map<String, Pair<Float, Float>> =
+        (tabs.mapIndexed { i, r -> Screen.entries[i].tab to r } + listOf("A" to aBtn, "B" to bBtn, "SELECT" to select, "START" to start))
+            .associate { (n, r) -> n to (r.centerX() to r.centerY()) } + ("PAD" to (padX - padR * 0.7f to padY))
+
     /** Whole-number scaling keeps every pixel the same size, unless it would waste much room. */
     private fun fit(s: Float): Float { val i = s.toInt().toFloat(); return if (i >= 1 && i / s > 0.88f) i else s }
     private fun circle(r: RectF, x: Float, y: Float, rad: Float) = r.set(x - rad, y - rad, x + rad, y + rad)
@@ -179,8 +186,9 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
             c.drawRoundRect(r, r.height() / 2, r.height() / 2, round)
             label(c, s, r, if (on) t.bg else t.fg, 0.7f)
         }
+        handler.removeCallbacks(redraw)
         if (playing() || fingers.isNotEmpty()) postInvalidateOnAnimation()
-        else if (isAttachedToWindow) postInvalidateDelayed(120)
+        else if (isAttachedToWindow) handler.postDelayed(redraw, 120)
     }
 
     /** Text in the tracker's own font, centered and sized to fill part of the box. */
@@ -204,7 +212,11 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val i = e.actionIndex
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(e.getPointerId(i), e.getX(i), e.getY(i))
+            MotionEvent.ACTION_DOWN -> {
+                if (fingers.isNotEmpty()) cancelAll() // a finger whose lifting was never reported
+                down(e.getPointerId(i), e.getX(i), e.getY(i))
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> down(e.getPointerId(i), e.getX(i), e.getY(i))
             MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount) moved(e.getPointerId(p), e.getX(p), e.getY(p))
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(e.getPointerId(i), e.getX(i), e.getY(i))
             MotionEvent.ACTION_CANCEL -> cancelAll()
@@ -233,7 +245,9 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
             return
         }
         for (t in 0..9) if (tabs[t].contains(x, y)) {
-            if (holders.isEmpty()) { tracker.goTo(Screen.entries[t]); buzz() }
+            // Works whatever else is held, and lets go of it, so that nothing carries over to the new screen.
+            cancelAll()
+            tracker.goTo(Screen.entries[t]); buzz()
             return
         }
         if (undo.contains(x, y)) {

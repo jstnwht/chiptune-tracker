@@ -70,6 +70,7 @@ in SYNT replaces drawn waves, and UNDO brings them back.
 | START | Play or stop what is on the screen |
 | SELECT + START | Play the whole song |
 | SELECT + direction pad, or the tabs | Change screen |
+| The phone's Back button or gesture | Return to the screen before |
 | SELECT + B | Start marking. Press B again with SELECT held to mark the column, then everything |
 | B, while marking | Copy |
 | SELECT + A | Paste |

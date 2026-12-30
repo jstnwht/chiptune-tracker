@@ -75,4 +75,77 @@ class ViewTest {
         c.start().resume().pause().stop().destroy()
         Robolectric.buildActivity(MainActivity::class.java).setup().pause().stop().destroy()
     }
+
+    private fun event(v: View, action: Int, vararg at: Pair<Float, Float>) {
+        val t = SystemClock.uptimeMillis()
+        val props = Array(at.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val xy = Array(at.size) { i -> MotionEvent.PointerCoords().apply { x = at[i].first; y = at[i].second; pressure = 1f; size = 1f } }
+        MotionEvent.obtain(t, t, action, at.size, props, xy, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0).also { v.dispatchTouchEvent(it); it.recycle() }
+    }
+
+    /** From every screen to every other while the song plays, by tab, also with a thumb resting on a button. */
+    @Test fun navigationWorksWhilePlaying() {
+        val v = view(1080, 2400); val canvas = Canvas(Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)); val b = ShortArray(960)
+        val spots = v.spots()
+        for (resting in listOf(null, "A", "B", "PAD", "START")) {
+            engine.stop(); engine.render(b, 480); engine.playSong(0)
+            for (from in 0..9) for (to in 0..9) {
+                tracker.goTo(Screen.entries[from]); engine.render(b, 480); v.draw(canvas)
+                val tab = spots[Screen.entries[to].tab]!!
+                if (resting == null) { event(v, MotionEvent.ACTION_DOWN, tab); event(v, MotionEvent.ACTION_UP, tab) }
+                else {
+                    val rest = spots[resting]!!
+                    event(v, MotionEvent.ACTION_DOWN, rest)
+                    event(v, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), rest, tab)
+                    event(v, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), rest, tab)
+                    event(v, MotionEvent.ACTION_UP, rest)
+                }
+                assertEquals("resting on $resting, from ${Screen.entries[from]}", Screen.entries[to], tracker.screen)
+            }
+        }
+    }
+
+    /** The same with SELECT and the direction pad, one step at a time, along the top row and back. */
+    @Test fun selectAndPadWorkWhilePlaying() {
+        val v = view(1080, 2400); val b = ShortArray(960)
+        val spots = v.spots(); val sel = spots["SELECT"]!!; val left = spots["PAD"]!!
+        engine.playSong(0)
+        tracker.goTo(Screen.INSTR)
+        for (to in listOf(Screen.PHRASE, Screen.CHAIN, Screen.SONG)) {
+            event(v, MotionEvent.ACTION_DOWN, sel)
+            event(v, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), sel, left)
+            event(v, MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), sel, left)
+            event(v, MotionEvent.ACTION_UP, sel)
+            engine.render(b, 480)
+            assertEquals(to, tracker.screen)
+        }
+    }
+
+    @Test fun backRetracesTheScreens() {
+        engine.playSong(0)
+        for (s in listOf(Screen.CHAIN, Screen.PHRASE, Screen.SONG)) tracker.goTo(s)
+        for (s in listOf(Screen.PHRASE, Screen.CHAIN, Screen.SONG)) { assertTrue(tracker.back()); assertEquals(s, tracker.screen) }
+        assertFalse(tracker.back())
+    }
+
+    /** A touch that never ended must not block the ones after it. */
+    @Test fun aLostTouchDoesNotBlockTheTabs() {
+        val v = view(1080, 2400); val spots = v.spots()
+        event(v, MotionEvent.ACTION_DOWN, spots["SELECT"]!!)
+        event(v, MotionEvent.ACTION_DOWN, spots["A"]!!)
+        event(v, MotionEvent.ACTION_UP, spots["A"]!!)
+        val tab = spots[Screen.CHAIN.tab]!!
+        event(v, MotionEvent.ACTION_DOWN, tab); event(v, MotionEvent.ACTION_UP, tab)
+        assertEquals(Screen.CHAIN, tracker.screen)
+    }
+
+    @Test fun drawingIsQuick() {
+        val v = view(1080, 2400); val canvas = Canvas(Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)); val p = Pixels()
+        engine.playSong(0); engine.render(ShortArray(9600), 4800)
+        for (s in listOf(Screen.SONG, Screen.PHRASE, Screen.SYNTH, Screen.WAVE)) {
+            tracker.goTo(s); repeat(300) { tracker.draw(p) }
+            val t = System.nanoTime(); repeat(300) { tracker.draw(p) }; val u = System.nanoTime(); repeat(30) { v.draw(canvas) }
+            println("draw $s: picture ${(u - t) / 300000} us, whole view ${(System.nanoTime() - u) / 30000} us")
+        }
+    }
 }

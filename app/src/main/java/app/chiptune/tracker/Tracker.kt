@@ -387,9 +387,21 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         say("UNDO GOES BACK")
     }
 
+    private val visited = ArrayList<Screen>()
+
+    /** Returns to the screen before this one, or says false when there is none. */
+    fun back(): Boolean {
+        val s = visited.removeLastOrNull() ?: return false
+        goTo(s)
+        visited.removeLastOrNull() // the screen just left
+        return true
+    }
+
     fun goTo(s: Screen) {
         endMark()
         if (s == screen) return
+        visited += screen
+        if (visited.size > 20) visited.removeAt(0)
         val c = cursorCell()
         val v = if (c != null && c.addr >= 0) song[c.addr] else NONE
         // Moving to the right follows whatever is under the cursor.

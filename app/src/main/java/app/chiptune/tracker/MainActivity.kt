@@ -117,6 +117,8 @@ class MainActivity : Activity(), Host {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        view.cancelAll()
+        if (tracker.back()) return view.invalidate()
         val now = System.currentTimeMillis()
         @Suppress("DEPRECATION")
         if (now - lastBack < 2500) super.onBackPressed()

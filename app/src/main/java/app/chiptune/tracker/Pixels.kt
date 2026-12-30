@@ -42,9 +42,8 @@ class Pixels {
             "3F4040403F1F2040201F3F4038403F63140814630304780403615949" + "4D43" +
             "007F4141410204081020004141417F04020102044040404040"
 
-        fun bit(glyph: Int, col: Int, row: Int): Boolean {
-            val p = (glyph * 5 + col) * 2
-            return (FONT.substring(p, p + 2).toInt(16) shr row) and 1 != 0
-        }
+        private val COLUMNS = IntArray(FONT.length / 2) { FONT.substring(it * 2, it * 2 + 2).toInt(16) }
+
+        fun bit(glyph: Int, col: Int, row: Int) = (COLUMNS[glyph * 5 + col] shr row) and 1 != 0
     }
 }
