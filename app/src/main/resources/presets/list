@@ -1,0 +1,30 @@
+instr KICK
+instr TOM HIGH
+instr TOM MID
+instr TOM LOW
+instr PLUCK
+instr LEAD
+instr PULSE BASS
+instr MINOR ARP
+instr LASER
+instr TALK
+instr TALK CHATTER
+instr TALK SLIDERS
+instr BWOW BASS
+instr SOFT BASS
+instr WOBBLE
+instr ORGAN
+instr DRUM KIT
+instr NOISE KICK
+instr SNARE
+instr CLAP
+instr HAT
+instr OPEN HAT
+instr CRASH
+instr WIND
+synth TALK
+synth TALK SLIDERS
+synth BWOW BASS
+synth SQUELCH
+synth SYNC SWEEP
+synth SOFT TRI

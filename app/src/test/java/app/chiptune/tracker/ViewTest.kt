@@ -48,6 +48,9 @@ class ViewTest {
         for (s in listOf(Screen.CHAIN, Screen.PHRASE, Screen.INSTR, Screen.TABLE, Screen.GROOVE, Screen.SYNTH, Screen.WAVE, Screen.PROJECT, Screen.FILES, Screen.HELP)) {
             tracker.goTo(s); shot(v, s.name.lowercase())
         }
+        engine.stop(); engine.render(ShortArray(960), 480)
+        tracker.goTo(Screen.INSTR); tracker.press(Btn.UP); tracker.release(Btn.UP); tracker.press(Btn.A); tracker.release(Btn.A); shot(v, "presets")
+        tracker.goTo(Screen.HELP)
         repeat(7) { tracker.tap(80, 100); shot(v, "help${it + 2}") }
         val bass = Song.INSTR; song.resetInstr(0, Song.T_WAVE)
         tracker.goTo(Screen.PHRASE); shot(v, "silent"); tracker.goTo(Screen.INSTR); shot(v, "instr_wave"); song[bass] = Song.T_WAVE
@@ -66,6 +69,16 @@ class ViewTest {
         assertEquals(0, song[a + 4])
         cell(3, 3); assertEquals(0, song[a + 4])
         cell(3, 3); assertNotEquals(0, song[a + 4])
+    }
+
+    @Test fun theAppKeepsPresets() {
+        fun app() = Robolectric.buildActivity(MainActivity::class.java).create().get()
+        app().apply { assertTrue(savePreset("instr", "MY/KICK 1", byteArrayOf(1, 2))); assertTrue(savePreset("synth", "WOW", byteArrayOf(3))) }
+        app().apply {
+            assertEquals(listOf("MY/KICK 1"), listPresets("instr")); assertEquals(listOf("WOW"), listPresets("synth"))
+            assertArrayEquals(byteArrayOf(1, 2), loadPreset("instr", "MY/KICK 1")); assertNull(loadPreset("instr", "WOW"))
+            deletePreset("instr", "MY/KICK 1"); assertTrue(listPresets("instr").isEmpty())
+        }
     }
 
     @Test fun realActivityStartsAndSurvivesRestart() {

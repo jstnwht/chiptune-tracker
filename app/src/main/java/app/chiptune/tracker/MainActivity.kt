@@ -152,17 +152,22 @@ class MainActivity : Activity(), Host {
 
     // ---- what the tracker asks for -------------------------------------------------------
 
+    private fun list(dir: File, ext: String) = (dir.list() ?: emptyArray())
+        .filter { it.endsWith(ext) }.map { URLDecoder.decode(it.removeSuffix(ext), "UTF-8") }.sorted()
+    private fun read(f: File) = try { f.readBytes() } catch (e: Exception) { null }
+    private fun write(f: File, b: ByteArray) = try { replace(f, b); true } catch (e: Exception) { false }
     private fun fileFor(name: String) = File(songDir, URLEncoder.encode(name, "UTF-8") + ".chip")
+    private fun presetDir(kind: String) = File(filesDir, "presets/$kind").apply { mkdirs() }
+    private fun presetFor(kind: String, name: String) = File(presetDir(kind), URLEncoder.encode(name, "UTF-8") + ".preset")
 
-    override fun listSongs() = (songDir.list() ?: emptyArray())
-        .filter { it.endsWith(".chip") }.map { URLDecoder.decode(it.removeSuffix(".chip"), "UTF-8") }.sorted()
-
-    override fun loadSong(name: String) = try { fileFor(name).readBytes() } catch (e: Exception) { null }
-
-    override fun saveSong(name: String, data: ByteArray) =
-        try { replace(fileFor(name), data); true } catch (e: Exception) { false }
-
+    override fun listSongs() = list(songDir, ".chip")
+    override fun loadSong(name: String) = read(fileFor(name))
+    override fun saveSong(name: String, data: ByteArray) = write(fileFor(name), data)
     override fun deleteSong(name: String) { fileFor(name).delete() }
+    override fun listPresets(kind: String) = list(presetDir(kind), ".preset")
+    override fun loadPreset(kind: String, name: String) = read(presetFor(kind, name))
+    override fun savePreset(kind: String, name: String, data: ByteArray) = write(presetFor(kind, name), data)
+    override fun deletePreset(kind: String, name: String) { presetFor(kind, name).delete() }
 
     override fun askText(title: String, initial: String, max: Int, done: (String) -> Unit) {
         val edit = EditText(this).apply {

@@ -12,6 +12,11 @@ class FakeHost : Host {
     override fun deleteSong(name: String) { saved.remove(name) }
     override fun askText(title: String, initial: String, max: Int, done: (String) -> Unit) = done("TYPED")
     override fun confirm(message: String, yes: () -> Unit) = yes()
+    val presets = sortedMapOf<String, ByteArray>()
+    override fun listPresets(kind: String) = presets.keys.filter { it.startsWith("$kind ") }.map { it.substringAfter(' ') }
+    override fun loadPreset(kind: String, name: String) = presets["$kind $name"]
+    override fun savePreset(kind: String, name: String, data: ByteArray): Boolean { presets["$kind $name"] = data; return true }
+    override fun deletePreset(kind: String, name: String) { presets.remove("$kind $name") }
     override fun exportWav() {}
     override fun exportSong() {}
     override fun importSong() {}
@@ -104,7 +109,7 @@ class TrackerTest {
         for (i in 0 until 40000) {
             now += r.nextInt(400)
             when (r.nextInt(12)) {
-                0 -> t.goTo(Screen.entries[r.nextInt(11)])
+                0 -> t.goTo(Screen.entries[r.nextInt(12)])
                 1 -> t.tap(r.nextInt(160), r.nextInt(200))
                 2 -> { t.scrollBy(r.nextInt(9) - 4); if (t.drawsWave) { t.drawWave(r.nextInt(160), r.nextInt(200), true); t.drawWave(r.nextInt(160), r.nextInt(200), false); t.endWave() } }
                 3 -> if (r.nextBoolean()) t.undo() else t.redo()

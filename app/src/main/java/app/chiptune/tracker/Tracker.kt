@@ -8,7 +8,7 @@ enum class Btn { UP, DOWN, LEFT, RIGHT, A, B, SELECT, START }
 enum class Screen(val tab: String) {
     PROJECT("PROJ"), FILES("FILE"), GROOVE("GROV"), SYNTH("SYNT"), WAVE("WAVE"),
     SONG("SONG"), CHAIN("CHAN"), PHRASE("PHRS"), INSTR("INST"), TABLE("TABL"),
-    HELP("HELP")
+    HELP("HELP"), PRESETS("")
 }
 
 /** What the tracker needs from the phone. */
@@ -19,6 +19,11 @@ interface Host {
     fun deleteSong(name: String)
     fun askText(title: String, initial: String, max: Int, done: (String) -> Unit)
     fun confirm(message: String, yes: () -> Unit)
+    /** The user's presets. [kind] is "instr" or "synth". */
+    fun listPresets(kind: String): List<String>
+    fun loadPreset(kind: String, name: String): ByteArray?
+    fun savePreset(kind: String, name: String, data: ByteArray): Boolean
+    fun deletePreset(kind: String, name: String)
     fun exportWav()
     fun exportSong()
     fun importSong()
@@ -214,6 +219,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         Screen.PROJECT -> projectCells()
         Screen.FILES -> fileCells()
         Screen.WAVE -> waveCells()
+        Screen.PRESETS -> presetCells()
         else -> emptyList()
     }
 
@@ -270,8 +276,17 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         if (type == Song.T_WAVE) rows += listOf(
             Cell(1, 17, Kind.ACTION, text = "SYNTH>", w = 6, help = "A: SHAPE THE WAVES", action = { goTo(Screen.SYNTH) }),
             Cell(9, 17, Kind.ACTION, text = "DRAW>", w = 5, help = "A: DRAW THE WAVES", action = { goTo(Screen.WAVE) }))
+        for (c in presetButtons("instr")) {
+            val at = rows.indexOfFirst { it[0].row == c.row }
+            if (at < 0) rows += listOf(c) else rows[at] = rows[at] + c
+        }
         return rows
     }
+
+    /** They stand in the free space at the lower right, under the word PRESET. */
+    private fun presetButtons(kind: String) = listOf(
+        Cell(16, 15, Kind.ACTION, text = "SAVE>", w = 5, help = "A: SAVE AS PRESET", action = { savePreset(kind) }),
+        Cell(16, 16, Kind.ACTION, text = "LOAD>", w = 5, help = "A: PICK A PRESET", action = { presetKind = kind; goTo(Screen.PRESETS) }))
 
     private fun synthPicker(r: Int) = Cell(9, r, Kind.NUM, label = "SYNTH", text = hex1(synth), w = 5,
         help = "A+LEFT/RIGHT: CHANGE", onEdit = { synth = (synth + it).mod(16) })
@@ -295,7 +310,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             pair(10, "CUTOFF", Song.SY_START_CUT, Song.SY_END_CUT, "LOW=DARK HIGH=BRIGHT"),
             pair(11, "WARP", Song.SY_START_WARP, Song.SY_END_WARP, "MORE = HARDER, SHARP"),
             listOf(Cell(1, 13, Kind.ACTION, text = "SEE OR DRAW>", w = 12, help = "A: OPEN THE WAVES", action = { goTo(Screen.WAVE) })),
-        )
+        ) + presetButtons("synth").map { listOf(it) }
     }
 
     private fun waveCells(): List<List<Cell>> {
@@ -361,6 +376,79 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         if (name != currentFile && name in host.listSongs())
             host.confirm("Replace the saved song “$name”?") { go(); currentFile = name }
         else { go(); currentFile = name }
+    }
+
+    // Presets are kept apart from songs, so any song can use them. Loading one only sets the values on the screen.
+
+    private var presetKind = "instr"
+    private var presets: List<String> = emptyList()
+    private var mine: List<String> = emptyList()
+    private var presetTop = 0
+    private var beforeLoad: ByteArray? = null
+    private var afterLoad: ByteArray? = null
+
+    private fun savePreset(kind: String) {
+        val b = if (kind == "synth") Preset.ofSynth(song, synth) else Preset.ofInstr(song, instr)
+        host.askText("Save preset as", if (kind == "synth") "" else song.instrName(instr), 14) { n ->
+            val name = n.trim().uppercase()
+            if (name.isNotEmpty()) {
+                val go = { say(if (host.savePreset(kind, name, b)) "PRESET SAVED" else "SAVING FAILED") }
+                if (name in host.listPresets(kind)) host.confirm("Replace your preset “$name”?", go) else go()
+            }
+        }
+    }
+
+    private fun presetBytes(name: String) = host.loadPreset(presetKind, name) ?: Preset.builtIn(presetKind, name)
+
+    /** The user's presets and then the app's, but for an instrument only those that its channel can play. */
+    private fun listPresets() {
+        fun fits(n: String): Boolean {
+            if (presetKind == "synth") return true
+            val type = presetBytes(n)?.let { Preset.typeOf(it) } ?: return n in mine
+            return (0..3).any { Song.plays(it, type) && Song.plays(it, song.instrType(instr)) }
+        }
+        mine = host.listPresets(presetKind)
+        presets = (mine + Preset.builtIns(presetKind).filter { it !in mine }).filter { fits(it) }
+        presetTop = 0
+        curRow[Screen.PRESETS.ordinal] = 0
+    }
+
+    /** What the list shows for the instrument on the screen, for tests. */
+    internal fun presetsFor(): List<String> { presetKind = "instr"; listPresets(); return presets }
+
+    private fun presetCells(): List<List<Cell>> =
+        if (presets.isEmpty()) listOf(listOf(Cell(1, 2, Kind.ACTION, text = "NONE SAVED YET", w = 14, action = {})))
+        else presets.mapIndexed { i, n ->
+            listOf(Cell(1, 2 + i - presetTop, Kind.ACTION, text = n, w = 14,
+                help = if (n in mine) "A: LOAD  B+A: DELETE" else "A: LOAD", action = { loadPreset(n) }))
+        }
+
+    /** Fills the synth or instrument that was on the screen. Holding A lets it sound. */
+    private fun loadPreset(name: String) {
+        val b = presetBytes(name)
+        val was = song.d.copyOf()
+        val ok = try {
+            if (presetKind == "synth") b != null && Preset.loadSynth(song, synth, b)
+            else {
+                // After a preset that was only tried, its synth and tables are free again.
+                val back = beforeLoad
+                if (back != null && afterLoad.contentEquals(song.d)) System.arraycopy(back, 0, song.d, 0, Song.SIZE)
+                val clean = song.d.copyOf()
+                (b != null && Preset.loadInstr(song, instr, b)).also { if (it) { beforeLoad = clean; afterLoad = song.d.copyOf() } }
+            }
+        } catch (e: Preset.NoRoom) {
+            System.arraycopy(was, 0, song.d, 0, Song.SIZE)
+            return say(e.message!!)
+        }
+        if (!ok) { System.arraycopy(was, 0, song.d, 0, Song.SIZE); return say("CAN'T READ PRESET") }
+        goTo(if (presetKind == "synth") Screen.SYNTH else Screen.INSTR)
+        say("LOADED $name")
+        if (engine.mode != Engine.Mode.STOP) return
+        if (presetKind == "synth") { engine.previewSynth(lastNote, synth); previewing = 2 }
+        else {
+            val on = (listOf(ch) + (0..3)).first { Song.plays(it, song.instrType(instr)) }
+            engine.preview(on, lastNote, instr); previewing = on
+        }
     }
 
     /** The saved song that is open, which SAVE may replace without asking. */
@@ -435,6 +523,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 if (song[Song.INSTR + instr * 16] == Song.T_WAVE) synth = song[Song.INSTR + instr * 16 + Song.I_SHAPE] and 15
         }
         if (s == Screen.FILES) files = host.listSongs()
+        if (s == Screen.PRESETS) listPresets()
         screen = s
         if (s == Screen.HELP) return
         row = row.coerceIn(0, rowCount - 1)
@@ -455,6 +544,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     private fun navigate(dx: Int, dy: Int) {
         if (screen == Screen.HELP) return goTo(Screen.PROJECT)
+        if (screen == Screen.PRESETS) return goTo(if (presetKind == "synth") Screen.SYNTH else Screen.INSTR)
         val x = screen.ordinal % 5 + dx; val y = screen.ordinal / 5 + dy
         if (x in 0..4 && y in 0..1) goTo(Screen.entries[y * 5 + x])
     }
@@ -475,6 +565,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     private fun scroll() {
         if (screen == Screen.SONG) songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow)
+        if (screen == Screen.PRESETS) presetTop = presetTop.coerceIn((row - 15).coerceAtLeast(0), row)
         if (screen == Screen.FILES) fileTop = if (row < ACTIONS) 0 else fileTop.coerceIn((row - ACTIONS - 7).coerceAtLeast(0), row - ACTIONS)
     }
 
@@ -705,6 +796,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 host.deleteSong(n); files = host.listSongs(); row = row.coerceAtMost(rowCount - 1); scroll()
             }
         }
+        if (screen == Screen.PRESETS) {
+            val n = presets.getOrNull(row) ?: return
+            if (n !in mine) return say("BUILT IN, IT STAYS")
+            return host.confirm("Delete your preset “$n”?") {
+                val r = row; host.deletePreset(presetKind, n); listPresets(); row = r.coerceIn(0, rowCount - 1); scroll()
+            }
+        }
         val marked = markRow >= 0
         val cells = block()
         if (cells.all { it.isEmpty() }) return
@@ -802,7 +900,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         if (screen == Screen.WAVE && y in 160 until 178) { frame = (x / 10).coerceIn(0, 15); return }
         val r = y / Pixels.CH
         val target = if (isGrid) (r - 2 + if (screen == Screen.SONG) songTop else 0).takeIf { r in 2..17 }
-            else cells().indexOfFirst { it.first().row == r }.takeIf { it >= 0 }
+            else cells().indexOfFirst { it.first().row == r }.takeIf { it >= 0 && r < 18 }
         if (target == null || target >= rowCount) return
         val cs = rowCells(target)
         val c = cs.indices.minByOrNull { Math.abs(cs[it].col * 8 + cs[it].w * 4 - x) } ?: return
@@ -856,6 +954,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.SYNTH -> "SYNTH ${hex1(synth)}"
             Screen.WAVE -> "SYNTH ${hex1(synth)} WAVE ${frame + 1}"
             Screen.PROJECT -> "PROJECT"
+            Screen.PRESETS -> "PRESETS"
             else -> "FILES"
         }
         p.text(0, 0, title, t.accent)
@@ -865,6 +964,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.PHRASE -> "  NOTE IN CMD"
             Screen.TABLE -> "  VL TS CMD CMD"
             Screen.GROOVE -> "    TICKS"
+            Screen.PRESETS -> if (presetKind == "synth") "FOR SYNTH ${hex1(synth)}" else "FOR INSTR ${hex(instr)}"
             Screen.INSTR -> "ON " + PLAYS_ON[song.instrType(instr)]
             else -> ""
         }
@@ -881,11 +981,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                     p.text(0, 17, if (Synth.drawnOn(song, synth)) "HAS DRAWN WAVES" else if (users.isEmpty()) "NOT USED YET"
                         else "INSTR " + users.take(4).joinToString(" ") { hex(it) }, t.dim)
                 }
+                if (screen == Screen.SYNTH || screen == Screen.INSTR) p.text(16, 14, "PRESET", t.dim)
                 if (screen == Screen.FILES) {
                     p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim)
                 }
                 cells().forEachIndexed { r, cs ->
                     if (screen == Screen.FILES && r >= ACTIONS && cs[0].row !in 10..17) return@forEachIndexed
+                    if (screen == Screen.PRESETS && cs[0].row !in 2..17) return@forEachIndexed
                     p.text(1, cs[0].row, cs[0].label, t.fg)
                     cs.forEachIndexed { i, c -> drawField(p, t, c, r == row && i == col) }
                 }

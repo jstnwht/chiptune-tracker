@@ -110,8 +110,22 @@ class Song {
         return instrName(i).isEmpty() && (0 until 16).all { d[INSTR + i * 16 + it] == def[it] }
     }
 
-    fun freeTable(): Int {
+    /** The numbers that a command has in phrases and tables. */
+    private fun mentioned(letter: Char): Set<Int> {
+        val c = Cmd.id(letter); val out = HashSet<Int>()
+        for (i in 0 until 256 * 16) if (this[PHRASE + i * 4 + 2] == c) out += this[PHRASE + i * 4 + 3]
+        for (i in 0 until 32 * 16) for (k in intArrayOf(2, 4)) if (this[TABLE + i * 6 + k] == c) out += this[TABLE + i * 6 + k + 1]
+        return out
+    }
+
+    fun freeGroove(): Int {
+        val used = mentioned('G').map { it and 31 }
+        return (1 until 32).firstOrNull { g -> g !in used && (0 until 16).all { this[GROOVE + g * 16 + it] == if (it < 2) 6 else 0 } } ?: -1
+    }
+
+    fun freeTable(except: List<Int> = emptyList()): Int {
         val used = BooleanArray(256)
+        for (t in mentioned('A') + except) used[t] = true
         for (i in 0 until 64) used[this[INSTR + i * 16 + I_TABLE]] = true
         return (0 until 32).firstOrNull { t ->
             !used[t] && (0 until 96).all { d[TABLE + t * 96 + it].toInt() == 0 }

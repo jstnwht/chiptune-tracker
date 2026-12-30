@@ -56,6 +56,22 @@ in SYNT replaces drawn waves, and UNDO brings them back.
 **Choose how they play (INST).** PLAY runs through the waves once (ONCE), again and again (LOOP), forward and back
 (PING), or stays on the first (HOLD). SPEED is how long each wave lasts.
 
+## Presets
+
+SAVE and LOAD at the lower right of SYNT and INST keep sounds inside the app, apart from your songs.
+
+- On SYNT, a preset is the synth on the screen: its settings and all 16 waves, drawn ones too.
+- On INST, a preset is the instrument, with its synth and table. The list shows the ones that fit its channel.
+
+Loading a preset sets the values on that screen, so you can see how the sound is made and change it. The preset itself
+stays as it was. Hold A while loading to hear it. UNDO brings the old sound back. Hold B and press A to delete one of
+your own presets.
+
+The app comes with a pulse kick, toms, basses, a lead, noise drums and more. TALK says "ah-ee-oh". Its waves hold the
+overtones of a singing voice, so they show up as drawn waves on WAVE. TALK SLIDERS is as near as the SYNT settings get
+by themselves. To make a note start on another vowel, give it the F command: F00 is ah, F04 eh, F06 ee, F0C oh and
+F0F oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and C-6.
+
 ## Controls
 
 | Press | What it does |
@@ -156,6 +172,8 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
 - The 5x7 letters are the classic font from the
   [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library) (BSD license).
 - "First Light", the demo song in the app, is original.
+- The waves of the TALK preset come from jstnwht's own singing. [ONNX Runtime](https://onnxruntime.ai/) with the
+  KUIELab MDX-Net models and [librosa](https://librosa.org/) helped measure it.
 - Made with [Kotlin](https://kotlinlang.org/) and the Android SDK, and tested with
   [JUnit](https://junit.org/junit4/) and [Robolectric](https://robolectric.org/).
 
