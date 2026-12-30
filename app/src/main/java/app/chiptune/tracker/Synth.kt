@@ -13,6 +13,17 @@ object Synth {
     val DISTS = arrayOf("CLIP", "FOLD", "WRAP")
 
     fun generate(s: Song, bank: Int) {
+        System.arraycopy(make(s, bank), 0, s.d, Song.WAVE + bank * 512, 512)
+    }
+
+    /** True when somebody has drawn on the bank's waves since its settings made them. */
+    fun drawnOn(s: Song, bank: Int): Boolean {
+        val m = make(s, bank)
+        return m.indices.any { m[it] != s.d[Song.WAVE + bank * 512 + it] }
+    }
+
+    private fun make(s: Song, bank: Int): ByteArray {
+        val out = ByteArray(512)
         val a = Song.SYNTH + bank * 16
         val shape = s[a + Song.SY_SHAPE] % 3
         val filter = s[a + Song.SY_FILTER] and 3
@@ -54,9 +65,10 @@ object Synth {
                     1 -> { var x = v; while (x > 1 || x < -1) x = if (x > 1) 2 - x else -2 - x; x }
                     else -> { var x = v; while (x > 1) x -= 2; while (x < -1) x += 2; x }
                 }
-                s[Song.WAVE + (bank * 16 + f) * 32 + i] = (7.5 + v * 7.5).roundToInt().coerceIn(0, 15)
+                out[f * 32 + i] = (7.5 + v * 7.5).roundToInt().coerceIn(0, 15).toByte()
             }
         }
+        return out
     }
 }
 

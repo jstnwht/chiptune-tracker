@@ -23,6 +23,7 @@ interface Host {
     fun exportSong()
     fun importSong()
     fun themeChanged()
+    fun showLicenses()
 }
 
 /** All tracker behavior and drawing, free of Android code. */
@@ -64,7 +65,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private var lastChain = 0
     private var lastPhrase = 0
     private var lastNote = 25
-    private var lastInstr = 0
+    private val lastInstr = intArrayOf(-1, -1, -1, -1) // one for each channel
     private var lastCmd = 1
     private val lastVal = IntArray(32)
     private var lastTable = 0
@@ -211,9 +212,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         Screen.SYNTH -> synthCells()
         Screen.PROJECT -> projectCells()
         Screen.FILES -> fileCells()
-        Screen.WAVE -> listOf(List(32) {
-            Cell(0, 0, Kind.WAVE, Song.WAVE + (synth * 16 + frame) * 32 + it, max = 15, help = "DRAW WITH A FINGER")
-        })
+        Screen.WAVE -> waveCells()
         else -> emptyList()
     }
 
@@ -233,19 +232,19 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 val i = instr
                 host.askText("Instrument name", song.instrName(i), 5) { change { song.setInstrName(i, it) } }
             })
-        l += Cell(9, 3, Kind.CHOICE, a, "TYPE", 3, TYPES, w = 5, help = "SOUND TYPE", onEdit = { song.resetInstr(instr, it) })
+        l += Cell(9, 3, Kind.CHOICE, a, "TYPE", 3, TYPES, w = 5, help = "PLAYS ON " + PLAYS_ON[type], onEdit = { song.resetInstr(instr, it) })
         when (type) {
             Song.T_PULSE -> {
                 l += field(4, "ENV", Kind.HEX, a + Song.I_ENV, help = "X VOL,1-7 DN,9-F UP")
-                l += field(5, "WAVE", Kind.CHOICE, a + Song.I_SHAPE, choices = DUTIES, help = "PULSE WIDTH")
+                l += field(5, "WIDTH", Kind.CHOICE, a + Song.I_SHAPE, choices = DUTIES, help = "PULSE WIDTH")
                 l += field(6, "SWEEP", Kind.HEX, a + Song.I_SWEEP, help = "X TIME,1-7 DN 9-F UP")
             }
             Song.T_WAVE -> {
                 l += field(4, "VOLUME", Kind.CHOICE, a + Song.I_ENV, choices = VOLS)
-                l += field(5, "SYNTH", Kind.NUM, a + Song.I_SHAPE, 15, help = "SET OF 16 WAVES")
-                l += field(6, "PLAY", Kind.CHOICE, a + Song.I_WPLAY, choices = PLAYS, help = "HOW FRAMES ADVANCE")
-                l += field(7, "SPEED", Kind.HEX, a + Song.I_WSPD, help = "TICKS PER FRAME")
-                l += field(8, "LENGTH", Kind.NUM, a + Song.I_WLEN, 15, help = "LAST FRAME")
+                l += field(5, "SYNTH", Kind.NUM, a + Song.I_SHAPE, 15, help = "ITS SET OF 16 WAVES")
+                l += field(6, "PLAY", Kind.CHOICE, a + Song.I_WPLAY, choices = PLAYS, help = PLAY_HELP[song[a + Song.I_WPLAY] and 3])
+                l += field(7, "SPEED", Kind.HEX, a + Song.I_WSPD, help = "TICKS ON EACH WAVE")
+                l += field(8, "LENGTH", Kind.NUM, a + Song.I_WLEN, 15, help = "LAST WAVE TO PLAY")
             }
             Song.T_KIT -> l += field(4, "VOLUME", Kind.CHOICE, a + Song.I_ENV, choices = VOLS)
             else -> {
@@ -266,25 +265,55 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         rest += field(first + rest.size, "TABLE", Kind.TABLEREF, a + Song.I_TABLE, help = "A,A: NEW TABLE")
         rest += field(first + rest.size, "TB.SPD", Kind.HEX, a + Song.I_TBLSPD, help = "TICKS/ROW 0=PER NOTE")
         l += rest
-        return l.map { listOf(it) }
+        val rows = l.mapTo(ArrayList()) { listOf(it) }
+        if (type == Song.T_WAVE) rows += listOf(
+            Cell(1, 17, Kind.ACTION, text = "SYNTH>", w = 6, help = "A: SHAPE THE WAVES", action = { goTo(Screen.SYNTH) }),
+            Cell(9, 17, Kind.ACTION, text = "DRAW>", w = 5, help = "A: DRAW THE WAVES", action = { goTo(Screen.WAVE) }))
+        return rows
     }
+
+    private fun synthPicker(r: Int) = Cell(9, r, Kind.NUM, label = "SYNTH", text = hex1(synth), w = 5,
+        help = "A+LEFT/RIGHT: CHANGE", onEdit = { synth = (synth + it).mod(16) })
 
     private fun synthCells(): List<List<Cell>> {
         val a = Song.SYNTH + synth * 16
         val regen: (Int) -> Unit = { Synth.generate(song, synth) }
-        fun f(r: Int, label: String, at: Int, help: String = "", choices: Array<String>? = null) =
-            listOf(field(r, label, if (choices != null) Kind.CHOICE else Kind.HEX, a + at, choices = choices, help = help, onEdit = regen))
+        fun choice(r: Int, label: String, at: Int, help: String, choices: Array<String>) =
+            listOf(field(r, label, Kind.CHOICE, a + at, choices = choices, help = help, onEdit = regen))
+        // The settings of the first and the last wave stand side by side.
+        fun pair(r: Int, label: String, first: Int, last: Int, help: String) = listOf(
+            Cell(8, r, Kind.HEX, a + first, label, help = help, onEdit = regen),
+            Cell(12, r, Kind.HEX, a + last, help = help, onEdit = regen))
         return listOf(
-            f(2, "SHAPE", Song.SY_SHAPE, choices = Synth.SHAPES),
-            f(3, "FILTER", Song.SY_FILTER, choices = Synth.FILTERS),
-            listOf(field(4, "RESO", Kind.NUM, a + Song.SY_RES, 15, help = "RESONANCE", onEdit = regen)),
-            f(5, "DIST", Song.SY_DIST, "OVER VOLUME 10", Synth.DISTS),
-            f(7, "VOLUME", Song.SY_START_VOL, "START, 10=NORMAL"),
-            f(8, "CUTOFF", Song.SY_START_CUT, "START"),
-            f(9, "WARP", Song.SY_START_WARP, "START"),
-            f(11, "VOLUME", Song.SY_END_VOL, "END, 10=NORMAL"),
-            f(12, "CUTOFF", Song.SY_END_CUT, "END"),
-            f(13, "WARP", Song.SY_END_WARP, "END"),
+            listOf(synthPicker(2)),
+            choice(3, "SHAPE", Song.SY_SHAPE, "STARTING SOUND", Synth.SHAPES),
+            choice(4, "FILTER", Song.SY_FILTER, FILTER_HELP[song[a + Song.SY_FILTER] and 3], Synth.FILTERS),
+            listOf(field(5, "RESO", Kind.NUM, a + Song.SY_RES, 15, help = "MORE = MORE SQUELCHY", onEdit = regen)),
+            choice(6, "DIST", Song.SY_DIST, "GRIT, WITH VOLUME>10", Synth.DISTS),
+            pair(9, "VOLUME", Song.SY_START_VOL, Song.SY_END_VOL, "10 = NORMAL"),
+            pair(10, "CUTOFF", Song.SY_START_CUT, Song.SY_END_CUT, "LOW=DARK HIGH=BRIGHT"),
+            pair(11, "WARP", Song.SY_START_WARP, Song.SY_END_WARP, "MORE = HARDER, SHARP"),
+            listOf(Cell(1, 13, Kind.ACTION, text = "SEE OR DRAW>", w = 12, help = "A: OPEN THE WAVES", action = { goTo(Screen.WAVE) })),
+        )
+    }
+
+    private fun waveCells(): List<List<Cell>> {
+        val a = Song.WAVE + (synth * 16 + frame) * 32
+        fun fill(col: Int, name: String, f: (Int) -> Double) = Cell(col, 13, Kind.ACTION, text = name, w = name.length,
+            help = "A: FILL WITH $name", action = {
+                for (i in 0..31) song[a + i] = Math.round(7.5 + 7.5 * f(i)).toInt().coerceIn(0, 15)
+            })
+        return listOf(
+            List(32) { Cell(0, 0, Kind.WAVE, a + it, max = 15, help = "DRAW WITH A FINGER") },
+            listOf(fill(0, "SINE") { Math.sin((it + .5) / 16 * Math.PI) },
+                fill(5, "TRI") { if (it < 16) (it + .5) / 8 - 1 else 3 - (it + .5) / 8 },
+                fill(9, "SAW") { 1 - (it + .5) / 16 }, fill(13, "SQUARE") { if (it < 16) 1.0 else -1.0 }),
+            listOf(Cell(0, 14, Kind.ACTION, text = "COPY TO ALL 16", w = 14, help = "A: ONE STEADY SOUND", action = {
+                for (f in 0..15) if (f != frame) System.arraycopy(song.d, a, song.d, Song.WAVE + (synth * 16 + f) * 32, 32)
+                say("ALL 16 ARE THE SAME")
+            })),
+            listOf(Cell(6, 15, Kind.NUM, label = "WAVE", text = "${frame + 1} OF 16", w = 8, help = "A+LEFT/RIGHT: CHANGE",
+                onEdit = { frame = (frame + it).mod(16) })),
         )
     }
 
@@ -295,6 +324,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         listOf(Cell(9, 6, Kind.CHOICE, label = "COLOR", max = THEMES.size - 1, text = THEMES[theme].name, w = 5,
             onEdit = { theme = (theme + it).mod(THEMES.size); host.themeChanged() })),
         listOf(Cell(1, 8, Kind.ACTION, text = "HELP: CONTROLS", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP) })),
+        listOf(Cell(1, 9, Kind.ACTION, text = "HELP: WAVES", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP); helpPage = WAVE_HELP })),
+        listOf(Cell(1, 11, Kind.ACTION, text = "LICENSES", w = 14, help = "A: SHOW", action = { host.showLicenses() })),
     )
 
     private fun fileCells(): List<List<Cell>> {
@@ -311,6 +342,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             act(5, "EXPORT WAV", "A: MAKE AUDIO FILE") { host.exportWav() },
             act(6, "EXPORT SONG", "A: MAKE SONG FILE") { host.exportSong() },
             act(7, "OPEN FILE", "A: OPEN SONG FILE") { host.importSong() },
+            act(8, "DEMO SONG", "A: OPEN THE DEMO") { replaceSong { Demo.fill(song) } },
         )
         return top + files.mapIndexed { i, n ->
             act(10 + i - fileTop, n, "A: LOAD  B+A: DELETE") {
@@ -350,7 +382,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         chain = song[Song.SONG].let { if (it == NONE) 0 else it }
         phrase = song[Song.CHAIN + chain * 32].let { if (it == NONE) 0 else it }
         instr = 0; table = 0; synth = 0; frame = 0; groove = 0
-        lastChain = chain; lastPhrase = phrase; lastInstr = 0
+        lastChain = chain; lastPhrase = phrase; lastInstr.fill(-1)
         screen = Screen.SONG
         say("UNDO GOES BACK")
     }
@@ -380,12 +412,16 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             }
             screen == Screen.INSTR && s == Screen.TABLE ->
                 song[Song.INSTR + instr * 16 + Song.I_TABLE].let { if (it != NONE) table = it }
+            screen == Screen.PHRASE && (s == Screen.SYNTH || s == Screen.WAVE) ->
+                instrAtCursor().let { if (song.instrType(it) == Song.T_WAVE) synth = song[Song.INSTR + it * 16 + Song.I_SHAPE] and 15 }
             screen == Screen.INSTR && (s == Screen.SYNTH || s == Screen.WAVE) ->
                 if (song[Song.INSTR + instr * 16] == Song.T_WAVE) synth = song[Song.INSTR + instr * 16 + Song.I_SHAPE] and 15
         }
         if (s == Screen.FILES) files = host.listSongs()
         screen = s
-        if (s != Screen.HELP) row = row.coerceIn(0, rowCount - 1)
+        if (s == Screen.HELP) return
+        row = row.coerceIn(0, rowCount - 1)
+        col = col.coerceIn(0, rowCells(row).size - 1)
     }
 
     private fun phraseOfChain(r: Int) {
@@ -396,7 +432,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private fun instrAtCursor(): Int {
         for (r in curRow[Screen.PHRASE.ordinal] downTo 0)
             song[Song.PHRASE + (phrase * 16 + r) * 4 + 1].let { if (it != NONE) return it }
-        return lastInstr
+        return lastInstr[ch].coerceAtLeast(0)
     }
 
     private fun navigate(dx: Int, dy: Int) {
@@ -415,13 +451,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         val n = rowCount
         row = if (screen == Screen.SONG) (row + dy).coerceIn(0, 255) else (row + dy).mod(n)
         val w = rowCells(row).size
-        col = if (screen == Screen.WAVE) (col + dx).mod(w) else (col + dx).coerceIn(0, w - 1)
+        col = if (screen == Screen.WAVE && row == 0) (col + dx).mod(w) else (col + dx).coerceIn(0, w - 1)
         scroll()
     }
 
     private fun scroll() {
         if (screen == Screen.SONG) songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow)
-        if (screen == Screen.FILES) fileTop = if (row < 6) 0 else fileTop.coerceIn((row - 6 - 7).coerceAtLeast(0), row - 6)
+        if (screen == Screen.FILES) fileTop = if (row < ACTIONS) 0 else fileTop.coerceIn((row - ACTIONS - 7).coerceAtLeast(0), row - ACTIONS)
     }
 
     /** B with a direction: jump to neighboring chains, phrases, channels or numbers. */
@@ -452,7 +488,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.WAVE -> { frame = (frame + dx).mod(16); synth = (synth - dy).mod(16) }
             else -> move(dx, dy)
         }
-        if (screen == Screen.INSTR) row = row.coerceAtMost(rowCount - 1)
+        if (screen == Screen.INSTR) { row = row.coerceAtMost(rowCount - 1); col = 0 }
     }
 
     private fun scrollSong() { songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow) }
@@ -476,8 +512,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             if (screen == Screen.HELP) helpPage = (helpPage + 1) % HELP.size
             return
         }
-        if (c.action != null) return c.action.invoke()
-        if (c.addr < 0) return
+        if (c.action != null) { c.action.invoke(); if (screen == Screen.WAVE) hear(c); return }
+        if (c.addr < 0) return hear(c)
         val again = insertAddr == c.addr && clock() - insertTime < 450
         insertAddr = -1
         if (isEmpty(c)) {
@@ -488,16 +524,38 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         hear(c)
     }
 
+    /** An instrument that the current channel can play: the last one used there, else any, else a new one. */
+    private fun fittingInstr(): Int {
+        fun fits(i: Int) = Song.plays(ch, song.instrType(i))
+        lastInstr[ch].let { if (it >= 0 && fits(it)) return it }
+        val i = (0..63).firstOrNull { fits(it) } ?: song.freeInstr().also {
+            if (it < 0) { say("NO INSTRUMENT LEFT"); return 0 }
+            song.resetInstr(it, Song.CHANNEL_TYPE[ch])
+            say("NEW ${TYPES[Song.CHANNEL_TYPE[ch]]} INSTR ${hex(it)}")
+        }
+        lastInstr[ch] = i
+        return i
+    }
+
+    /** The next instrument in a direction that the current channel can play, or [from] when there is none. */
+    private fun stepInstr(from: Int, step: Int): Int {
+        var i = from + step
+        val dir = if (step < 0) -1 else 1
+        while (i in 0..63) { if (Song.plays(ch, song.instrType(i))) return i; i += dir }
+        if (from + step in 0..63) say("A,A: NEW INSTRUMENT")
+        return from
+    }
+
     private fun insert(c: Cell) {
         when (c.kind) {
             Kind.CHAIN -> song[c.addr] = lastChain
             Kind.PHRASE -> song[c.addr] = lastPhrase
-            Kind.INSTR -> song[c.addr] = lastInstr
+            Kind.INSTR -> song[c.addr] = fittingInstr()
             Kind.TABLEREF -> song[c.addr] = lastTable
             Kind.CMD -> { song[c.addr] = lastCmd; song[c.addr + 1] = lastVal[lastCmd] }
             Kind.NOTE -> {
                 song[c.addr] = lastNote
-                if (song[c.addr + 1] == NONE) song[c.addr + 1] = lastInstr
+                if (song[c.addr + 1] == NONE) song[c.addr + 1] = fittingInstr()
             }
             else -> {}
         }
@@ -513,7 +571,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             else -> return remember(c)
         }
         if (free < 0) return say("NONE LEFT")
-        if (c.kind == Kind.INSTR) song.resetInstr(free, intArrayOf(0, 0, 1, 3)[ch])
+        if (c.kind == Kind.INSTR) song.resetInstr(free, Song.CHANNEL_TYPE[ch])
         song[c.addr] = free
         remember(c)
         say("NEW " + hex(free))
@@ -525,12 +583,12 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         when (c.kind) {
             Kind.CHAIN -> if (v != NONE) lastChain = v
             Kind.PHRASE -> if (v != NONE) lastPhrase = v
-            Kind.INSTR -> if (v != NONE) lastInstr = v
+            Kind.INSTR -> if (v != NONE) lastInstr[ch] = v
             Kind.TABLEREF -> if (v != NONE) lastTable = v
             Kind.CMD -> if (v != 0) { lastCmd = v; lastVal[v] = song[c.addr + 1] }
             Kind.NOTE -> if (v != 0) {
                 lastNote = v
-                song[c.addr + 1].let { if (it != NONE) lastInstr = it }
+                song[c.addr + 1].let { if (it != NONE) lastInstr[ch] = it }
             }
             Kind.HEX -> if (screen == Screen.PHRASE || screen == Screen.TABLE && col > 1)
                 song[c.addr - 1].let { if (it in 1 until lastVal.size) lastVal[it] = v }
@@ -542,7 +600,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private fun edit(dx: Int, dy: Int) {
         val c = cursorCell() ?: return
         insertAddr = -1
-        if (c.addr < 0) { c.onEdit?.invoke(if (dx != 0) dx else -dy); return }
+        if (c.addr < 0) { c.onEdit?.invoke(if (dx != 0) dx else -dy); hear(c); return }
+        val drawn = screen == Screen.SYNTH && Synth.drawnOn(song, synth)
         if (isEmpty(c)) insert(c)
         else {
             val v = song[c.addr]
@@ -552,7 +611,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 Kind.NOTE -> (v + step).let { if (it in 1..Song.NOTE_MAX) it else v }
                 Kind.CHAIN -> (v + step).coerceIn(0, 127)
                 Kind.PHRASE -> (v + step).coerceIn(0, 254)
-                Kind.INSTR -> (v + step).coerceIn(0, 63)
+                Kind.INSTR -> stepInstr(v, step)
                 Kind.TABLEREF -> (v + step).let { if (it < 0) NONE else it.coerceAtMost(31) }
                 Kind.CMD -> (v + step).mod(Cmd.LETTERS.length)
                 Kind.CHOICE -> (v + step).mod(c.max + 1)
@@ -562,6 +621,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             if (c.kind == Kind.CMD) song[c.addr + 1] = lastVal[song[c.addr]]
         }
         c.onEdit?.invoke(song[c.addr])
+        if (drawn) say("REPLACED DRAWN WAVES")
         remember(c)
         hear(c)
     }
@@ -573,7 +633,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             screen == Screen.PHRASE && (c.kind == Kind.NOTE || c.kind == Kind.INSTR) && song[a] != 0 -> {
                 engine.preview(ch, song[a], instrAtCursor()); previewing = ch
             }
-            screen == Screen.INSTR && c.addr >= 0 -> { engine.preview(ch, lastNote, instr); previewing = ch }
+            screen == Screen.INSTR && c.addr >= 0 -> {
+                val type = song.instrType(instr)
+                val on = if (Song.plays(ch, type)) ch else Song.CHANNEL_TYPE.indexOf(if (type == Song.T_KIT) Song.T_WAVE else type)
+                engine.preview(on, lastNote, instr); previewing = on
+            }
+            screen == Screen.SYNTH && c.addr >= 0 -> { engine.previewSynth(lastNote, synth); previewing = 2 }
+            screen == Screen.WAVE -> { engine.previewSynth(lastNote, synth, frame); previewing = 2 }
         }
     }
 
@@ -604,8 +670,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     /** B and A together: clear, keeping a copy to paste. */
     private fun cut() {
-        if (screen == Screen.FILES && row >= 6) {
-            val n = files.getOrNull(row - 6) ?: return
+        if (screen == Screen.FILES && row >= ACTIONS) {
+            val n = files.getOrNull(row - ACTIONS) ?: return
             return host.confirm("Delete the saved song “$n”?") {
                 host.deleteSong(n); files = host.listSongs(); row = row.coerceAtMost(rowCount - 1); scroll()
             }
@@ -704,7 +770,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     fun tap(x: Int, y: Int) {
         if (screen == Screen.HELP) { helpPage = (helpPage + 1) % HELP.size; return }
         channelAt(x, y).let { if (it >= 0) return toggleMute(it) }
-        if (screen == Screen.WAVE) return
+        if (screen == Screen.WAVE && y in 160 until 178) { frame = (x / 10).coerceIn(0, 15); return }
         val r = y / Pixels.CH
         val target = if (isGrid) (r - 2 + if (screen == Screen.SONG) songTop else 0).takeIf { r in 2..17 }
             else cells().indexOfFirst { it.first().row == r }.takeIf { it >= 0 }
@@ -734,12 +800,16 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             val p = from + (if (i > from) k else -k)
             song[a + p] = if (n == 0) v else Math.round(drawV + (v - drawV) * k / n.toFloat())
         }
-        drawX = i; drawV = v; col = i
+        drawX = i; drawV = v; row = 0; col = i
+        if (start && engine.mode == Engine.Mode.STOP) { engine.previewSynth(lastNote, synth, frame); previewing = 2 }
     }
 
-    fun endWave() = commit()
+    fun endWave() {
+        if (previewing >= 0) { engine.previewOff(previewing); previewing = -1 }
+        commit()
+    }
 
-    fun inWave(x: Int, y: Int) = screen == Screen.WAVE && x < WX + 134 && y in WY - 8..WY + 104
+    fun inWave(x: Int, y: Int) = screen == Screen.WAVE && x < WX + 134 && y in WY - 8..WY + 100
 
     // ================================ drawing ============================================
 
@@ -755,7 +825,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.TABLE -> "TABLE ${hex(table)}"
             Screen.GROOVE -> "GROOVE ${hex(groove)}"
             Screen.SYNTH -> "SYNTH ${hex1(synth)}"
-            Screen.WAVE -> "WAVE ${hex1(synth)}${hex1(frame)}"
+            Screen.WAVE -> "SYNTH ${hex1(synth)} WAVE ${frame + 1}"
             Screen.PROJECT -> "PROJECT"
             else -> "FILES"
         }
@@ -766,7 +836,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.PHRASE -> "  NOTE IN CMD"
             Screen.TABLE -> "  VL TS CMD CMD"
             Screen.GROOVE -> "    TICKS"
-            Screen.INSTR, Screen.FILES -> ""
+            Screen.INSTR -> "ON " + PLAYS_ON[song.instrType(instr)]
             else -> ""
         }
         p.text(0, 1, header, t.dim)
@@ -776,25 +846,29 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             screen == Screen.WAVE -> drawWaveEditor(p, t)
             else -> {
                 if (screen == Screen.SYNTH) {
-                    p.text(0, 6, "START", t.dim); p.text(0, 10, "END", t.dim)
-                    p.text(8, 14, "0 5 A F", t.dim)
-                    listOf(0, 5, 10, 15).forEachIndexed { i, f -> miniWave(p, t, 2 + i * 30, 152, f) }
+                    p.text(7, 8, "1ST", t.dim); p.text(11, 8, "16TH", t.dim)
+                    listOf(0, 5, 10, 15).forEachIndexed { i, f -> miniWave(p, t, 2 + i * 30, 143, f) }
+                    val users = (0..63).filter { song.instrType(it) == Song.T_WAVE && song[Song.INSTR + it * 16 + Song.I_SHAPE] and 15 == synth }
+                    p.text(0, 17, if (Synth.drawnOn(song, synth)) "HAS DRAWN WAVES" else if (users.isEmpty()) "NOT USED YET"
+                        else "INSTR " + users.take(4).joinToString(" ") { hex(it) }, t.dim)
                 }
                 if (screen == Screen.FILES) {
                     p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim)
                 }
                 cells().forEachIndexed { r, cs ->
-                    val c = cs[0]
-                    if (screen == Screen.FILES && r >= 6 && c.row !in 10..17) return@forEachIndexed
-                    p.text(1, c.row, c.label, t.fg)
-                    val on = r == row
-                    val s = (c.text ?: valueText(c)).take(14)
-                    if (on) p.text(c.col, c.row, s, t.bg, t.accent) else p.text(c.col, c.row, s, t.fg)
+                    if (screen == Screen.FILES && r >= ACTIONS && cs[0].row !in 10..17) return@forEachIndexed
+                    p.text(1, cs[0].row, cs[0].label, t.fg)
+                    cs.forEachIndexed { i, c -> drawField(p, t, c, r == row && i == col) }
                 }
             }
         }
         drawSidebar(p, t)
         drawStatus(p, t)
+    }
+
+    private fun drawField(p: Pixels, t: Theme, c: Cell, on: Boolean) {
+        val s = (c.text ?: valueText(c)).take(14)
+        if (on) p.text(c.col, c.row, s, t.bg, t.accent) else p.text(c.col, c.row, s, t.fg)
     }
 
     private fun drawGrid(p: Pixels, t: Theme) {
@@ -841,13 +915,18 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         p.rect(WX, WY + 48, 128, 1, t.dim)
         for (i in 0..31) {
             val v = song[Song.WAVE + (synth * 16 + frame) * 32 + i]
-            val cur = i == col
+            val cur = row == 0 && i == col
             if (cur) p.rect(WX + i * 4, WY, 4, 96, t.dim)
             p.rect(WX + i * 4, WY + (15 - v) * 6, 4, 6, if (cur) t.accent else t.fg)
         }
-        p.text(0, 13, "B+LEFT/RIGHT FRAME", t.dim)
-        p.text(0, 14, "B+UP/DOWN    SYNTH", t.dim)
-        for (f in 0..15) p.rect(f * 10, 155, 8, 8, if (f == frame) t.accent else t.stripe)
+        waveCells().forEachIndexed { r, cs ->
+            if (r > 0) { p.text(0, cs[0].row, cs[0].label, t.fg); cs.forEachIndexed { i, c -> drawField(p, t, c, r == row && i == col) } }
+        }
+        // All 16 waves in small, with the open one lit. Tapping one opens it.
+        for (f in 0..15) {
+            p.rect(f * 10, 162, 9, 14, if (f == frame) t.accent else t.stripe)
+            for (i in 0..7) p.rect(f * 10 + i, 174 - song[Song.WAVE + (synth * 16 + f) * 32 + i * 4] * 11 / 15, 1, 1, if (f == frame) t.bg else t.fg)
+        }
     }
 
     private fun drawSidebar(p: Pixels, t: Theme) {
@@ -885,8 +964,12 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         }
         p.text(0, 18, help.take(20), t.dim)
         if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(20), t.accent)
+        else if (screen == Screen.PHRASE && silentHere()) p.text(0, 19, "SILENT ON ${CHANNELS[ch]}: " + TYPES[song.instrType(instrAtCursor())], t.accent)
         else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
     }
+
+    /** Whether the row under the cursor has an instrument that this channel can't play. */
+    private fun silentHere() = song[Song.PHRASE + (phrase * 16 + row) * 4 + 1].let { it < 64 && !Song.plays(ch, song.instrType(it)) }
 
     private fun drawHelp(p: Pixels, t: Theme) {
         val page = HELP[helpPage]
@@ -917,6 +1000,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     }
 
     companion object {
+        private const val ACTIONS = 7 // rows of commands above the list of saved songs
+        private const val WAVE_HELP = 4
         private const val WX = 2
         private const val WY = 24
         private const val DIGITS = "0123456789ABCDEF"
@@ -925,6 +1010,9 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
         val CHANNELS = arrayOf("PU1", "PU2", "WAV", "NOI")
         private val TYPES = arrayOf("PULSE", "WAVE", "KIT", "NOISE")
+        private val PLAYS_ON = arrayOf("PU1, PU2", "WAV", "WAV", "NOI")
+        private val PLAY_HELP = arrayOf("ALL 16, STAY ON LAST", "ALL 16, AGAIN, AGAIN", "FORWARD, THEN BACK", "ONLY THE FIRST WAVE")
+        private val FILTER_HELP = arrayOf("CUTS THE BRIGHT PART", "CUTS THE LOW PART", "KEEPS THE MIDDLE", "CUTS NOTHING")
         private val DUTIES = arrayOf("12.5%", "25%", "50%", "75%")
         private val VOLS = arrayOf("0", "1", "2", "3")
         private val PLAYS = arrayOf("ONCE", "LOOP", "PING", "HOLD")
@@ -940,7 +1028,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Theme("BERRY", rgb(0x1D0F1E), rgb(0xF5D9E8), rgb(0x86597B), rgb(0x2D1A2F), rgb(0x67E8C3), rgb(0x3A2140)),
         )
 
-        private val HELP = arrayOf(
+        internal val HELP = arrayOf(
             arrayOf("BASICS",
                 "!D-PAD OR TAP", "MOVE THE CURSOR", "!A", "PUT IN LAST VALUE", "!A, A (EMPTY SPOT)", "USE A NEW NUMBER",
                 "!HOLD A + D-PAD", "CHANGE THE VALUE", "!HOLD B + A", "DELETE", "!START", "PLAY / STOP",
@@ -955,8 +1043,16 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 "!UNDO", "HOLD FOR REDO"),
             arrayOf("MAKING A SONG",
                 "!1 SONG", "A,A MAKES A CHAIN.", "4 COLUMNS PLAY AS", "4 CHANNELS", "!2 CHAIN",
-                "A,A MAKES A PHRASE.", "PLAYS TOP TO BOTTOM", "!3 PHRASE", "PUT NOTES IN. 4 ROWS", "ARE ONE BEAT",
-                "!4 INST", "SHAPE THE SOUND.", "KIT TYPE = DRUMS", "!5 TABL", "TINY SEQUENCE THAT", "RUNS IN EACH NOTE"),
+                "A,A MAKES A PHRASE.", "PLAYS TOP TO BOTTOM", "!3 PHRASE", "PUT IN NOTES.", "4 ROWS = ONE BEAT",
+                "!4 INST", "SHAPE THE SOUND", "!5 TABL", "TINY SEQUENCE THAT", "RUNS IN EACH NOTE"),
+            arrayOf("WAVE SOUNDS",
+                "!1 PUT A NOTE ON WAV", "PU1, PU2 = SQUARES,", "NOI = NOISE, WAV =", "WAVES OR DRUM KITS",
+                "!2 INST, TYPE WAVE", "SYNTH PICKS 1 OF 16", "SETS OF 16 WAVES. A", "NOTE RUNS THROUGH",
+                "!3 SYNT", "MAKES THE 16 WAVES,", "FROM 1ST TO 16TH.", "HOLD A TO HEAR IT", "!TRY: CUTOFF 1ST FF,", "16TH 20 = \"BWOW\""),
+            arrayOf("DRAWING WAVES",
+                "!1 WAVE", "DRAW WITH A FINGER.", "YOU HEAR IT AS YOU", "DRAW", "!2 COPY TO ALL 16", "ONE STEADY SOUND.",
+                "OR TAP THE SMALL", "WAVES AND DRAW EACH", "!3 INST, PLAY", "ONCE, LOOP, PING OR", "HOLD (FIRST ONLY)", "!CAREFUL",
+                "CHANGING SYNT WIPES", "DRAWN WAVES. UNDO", "BRINGS THEM BACK"),
             arrayOf("COMMANDS 1",
                 "!A TABLE", "!B MAYBE PLAY NOTE", "!C CHORD / ARPEGGIO", "!D DELAY NOTE", "!E ENVELOPE", "!F FINETUNE / FRAME",
                 "!G GROOVE", "!H HOP / HFF STOP", "!K KILL NOTE", "!L SLIDE TO NOTE"),

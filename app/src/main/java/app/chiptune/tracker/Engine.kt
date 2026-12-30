@@ -103,6 +103,14 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         }
     }
 
+    /** Plays a synth bank without an instrument: all its waves in turn, or only [frame]. */
+    fun previewSynth(note: Int, bank: Int, frame: Int = -1) = post {
+        if (mode == Mode.STOP) {
+            resetSettings()
+            voices[2].previewSynth(note, bank, frame)
+        }
+    }
+
     fun previewOff(ch: Int) = post { if (mode == Mode.STOP) voices[ch].silence() }
 
     // ---- audio --------------------------------------------------------------------------
@@ -241,6 +249,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         private var frameShift = 0
         private var waveSpeed = 1
         private var waveLen = 15
+        private var wavePlay = 0
 
         // Oscillators
         private var phase = 0.0
@@ -357,8 +366,19 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             trigger(n, ins)
         }
 
+        fun previewSynth(n: Int, synth: Int, only: Int) {
+            preview(n, (0..63).firstOrNull { song.instrType(it) == Song.T_WAVE } ?: 0)
+            type = Song.T_WAVE; on = true; note = n.toDouble(); shownNote = n
+            fine = 0.0; vibDepth = 0; table = Song.NONE; length = 0; pan = 3; sweep = 0
+            vol = 15; env = 0
+            bank = synth; waveLen = 15; waveSpeed = 4; frameCount = 0; frameDir = 1; frameShift = 0
+            frame = only.coerceAtLeast(0); wavePlay = if (only >= 0) 3 else 0
+        }
+
         private fun trigger(n: Int, ins: Int) {
             val i = if (ins == Song.NONE) 0 else ins and 63
+            // An instrument made for another channel stays silent, as the channel can't make its sound.
+            if (!Song.plays(ch, song.instrType(i))) { curInstr = i; shownNote = n; silence(); return }
             curInstr = i
             ia = Song.INSTR + i * 16
             type = song[ia + Song.I_TYPE] and 3
@@ -391,6 +411,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
                     frame = 0; frameDir = 1; frameCount = 0; frameShift = 0
                     waveSpeed = song[ia + Song.I_WSPD].coerceAtLeast(1)
                     waveLen = song[ia + Song.I_WLEN] and 15
+                    wavePlay = song[ia + Song.I_WPLAY] and 3
                 }
                 Song.T_KIT -> {
                     kitPos = 0.0
@@ -482,7 +503,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         }
 
         private fun advanceFrame() {
-            when (song[ia + Song.I_WPLAY] and 3) {
+            when (wavePlay) {
                 0 -> if (frame < waveLen) frame++
                 1 -> frame = if (frame >= waveLen) 0 else frame + 1
                 2 -> {

@@ -48,6 +48,9 @@ class ViewTest {
         for (s in listOf(Screen.CHAIN, Screen.PHRASE, Screen.INSTR, Screen.TABLE, Screen.GROOVE, Screen.SYNTH, Screen.WAVE, Screen.PROJECT, Screen.FILES, Screen.HELP)) {
             tracker.goTo(s); shot(v, s.name.lowercase())
         }
+        repeat(7) { tracker.tap(80, 100); shot(v, "help${it + 2}") }
+        val bass = Song.INSTR; song.resetInstr(0, Song.T_WAVE)
+        tracker.goTo(Screen.PHRASE); shot(v, "silent"); tracker.goTo(Screen.INSTR); shot(v, "instr_wave"); song[bass] = Song.T_WAVE
         tracker.goTo(Screen.PHRASE)
         shot(view(2400, 1080), "wide"); shot(view(1080, 1920), "short"); shot(view(1600, 2560), "tablet"); shot(view(480, 800), "tiny")
     }

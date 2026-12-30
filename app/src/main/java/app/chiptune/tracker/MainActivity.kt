@@ -185,6 +185,13 @@ class MainActivity : Activity(), Host {
             .setPositiveButton("Yes") { _, _ -> yes() }.setNegativeButton("Cancel", null).show()
     }
 
+    override fun showLicenses() {
+        val text = (assets.list("licenses") ?: emptyArray()).sortedByDescending { it == "LICENSE" }.joinToString("\n\n") { n ->
+            "== $n ==\n\n" + assets.open("licenses/$n").bufferedReader().use { it.readText() }
+        }
+        AlertDialog.Builder(this).setTitle("Licenses").setMessage(text).setPositiveButton("Close", null).show()
+    }
+
     override fun themeChanged() { prefs.edit().putInt("theme", tracker.theme).apply() }
 
     override fun exportWav() = create("audio/x-wav", ".wav", WAV)

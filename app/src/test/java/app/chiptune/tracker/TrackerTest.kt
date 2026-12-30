@@ -16,6 +16,7 @@ class FakeHost : Host {
     override fun exportSong() {}
     override fun importSong() {}
     override fun themeChanged() {}
+    override fun showLicenses() {}
 }
 
 class TrackerTest {
@@ -92,6 +93,7 @@ class TrackerTest {
 
     @Test fun helpTextFitsTheScreen() {
         for (h in Cmd.HELP) assertTrue(h, h.length <= 20)
+        for (p in Tracker.HELP) for (l in p.drop(1)) assertTrue(l, l.length <= if (l[0] == '!') 21 else 19)
         assertEquals(Cmd.LETTERS.length, Cmd.HELP.size)
     }
 

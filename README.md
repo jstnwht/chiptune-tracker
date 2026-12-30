@@ -3,15 +3,15 @@
 A four-channel music tracker for Android with a Game Boy style sound. It works like LSDj: you build songs
 from short patterns, using a direction pad and two buttons.
 
-- Two pulse channels, a wave channel and a noise channel. Any instrument can play on any channel.
+- Two square wave channels, a wave channel for synths, drawn waves and drum samples, and a noise channel
 - Song, chain, phrase, instrument, table, groove, synth and wave screens
-- 16 built-in drum sounds, and waves you can draw with a finger
+- 16 built-in drum samples, and waves you can draw with a finger
 - Undo and redo, copy and paste, saved songs, and WAV export
 - Touch controls, upright or sideways, plus keyboards and game controllers
 
 ## Install
 
-1. On an Android phone (Android 7 or newer), download `apk/chiptune-tracker-0.1.apk`.
+1. On an Android phone (Android 7 or newer), download `chiptune-tracker.apk`.
 2. Open it, and allow installs from unknown sources when asked.
 
 ## Your first song
@@ -25,10 +25,36 @@ opens with a demo song, so press START to hear it first. Then:
 3. Tap CHAN, and press A twice quickly to make a new phrase.
 4. Tap PHRS, and press A to put in a note. Hold A and press the direction pad to change it.
 5. Press START to hear the phrase, and START again to stop.
-6. Tap INST to shape the sound. TYPE picks PULSE, WAVE, KIT (drums) or NOISE.
+6. Tap INST to shape the sound.
 7. Tap FILE and choose SAVE AS.
 
 The song you are working on is also kept when you leave the app.
+
+## Channels
+
+Each channel makes one kind of sound, as on a Game Boy. The app picks a fitting instrument when you add a note.
+
+| Channel | Instrument type |
+| --- | --- |
+| PU1, PU2 | PULSE: square waves in four widths |
+| WAV | WAVE: synths and drawn waves, or KIT: drum samples |
+| NOI | NOISE |
+
+## Synths and waves
+
+A WAVE instrument runs through a set of 16 small waves while a note plays, and that movement shapes the sound.
+There are 16 of these sets, called synths. The SYNTH setting on the instrument picks one.
+
+**Let the app make the waves (SYNT).** Pick a SHAPE and a FILTER, then set VOLUME, CUTOFF and WARP for the first
+wave and for the 16th. The app fills in the ones between. Hold A while you change a value to hear it. For a
+"bwow" bass, use SAW and LOWP with CUTOFF at FF for the first wave and 20 for the last.
+
+**Draw them yourself (WAVE).** Draw with a finger, or fill the wave with SINE, TRI, SAW or SQUARE. COPY TO ALL 16
+gives one steady sound. To make it move, tap the small waves at the bottom and draw each one. Changing a setting
+in SYNT replaces drawn waves, and UNDO brings them back.
+
+**Choose how they play (INST).** PLAY runs through the waves once (ONCE), again and again (LOOP), forward and back
+(PING), or stays on the first (HOLD). SPEED is how long each wave lasts.
 
 ## Controls
 
@@ -96,15 +122,16 @@ Numbers are in hexadecimal. X is the first digit and Y the second.
 
 ## Building
 
-You need JDK 17 or newer, Gradle 8.14 and the Android SDK (platform 35).
+You need JDK 17 or newer and the [Android SDK](https://developer.android.com/studio), with the `ANDROID_HOME`
+environment variable set to its folder. Then run this in the project folder:
 
-    gradle :app:assembleRelease      # the APK
-    gradle :app:testDebugUnitTest    # the tests
+    ./gradlew assembleRelease
 
-The tests also write screenshots to `app/build/shots`.
+On Windows, use `gradlew.bat assembleRelease`. The APK is `app/build/outputs/apk/release/app-release.apk`.
+It is signed with your own key, so uninstall the app first if you installed the APK from this repository.
+Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that.
 
-To sign releases, put a keystore in `signing/` with a `signing.properties` file that sets `storeFile`,
-`storePassword`, `keyAlias` and `keyPassword`. Git ignores that folder. Without it the APK is unsigned.
+`./gradlew test` runs the tests.
 
 | File | What is in it |
 | --- | --- |

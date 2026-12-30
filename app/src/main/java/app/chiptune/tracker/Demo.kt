@@ -7,6 +7,43 @@ object Demo {
     /** "A-5" to a note number; octaves start at 3. */
     fun note(s: String) = NAMES.indexOf(s.take(2)) / 2 + (s[2] - '3') * 12 + 1
 
+    /** Noise drums in instruments 10 to 16 and tables 1C to 1E, for [hit]. */
+    fun drums(s: Song) {
+        fun ins(i: Int, name: String, env: Int, short: Int = 0, table: Int = 0xFF) {
+            s.resetInstr(i, Song.T_NOISE); s.setInstrName(i, name)
+            s[Song.INSTR + i * 16 + Song.I_ENV] = env; s[Song.INSTR + i * 16 + Song.I_SHAPE] = short
+            s[Song.INSTR + i * 16 + Song.I_TABLE] = table
+        }
+        /** Moves the pitch a step each tick, then holds the last one. */
+        fun drop(t: Int, vararg semis: Int) = semis.forEachIndexed { r, x ->
+            val a = Song.TABLE + (t * 16 + r) * 6
+            s[a + 1] = x
+            if (r == semis.size - 1) { s[a + 2] = Cmd.id('H'); s[a + 3] = r }
+        }
+        ins(16, "KICK", 0xF1, table = 28); drop(28, 36, 22, 12, 6, 0, 0)
+        ins(17, "SNARE", 0xD1, table = 29); drop(29, -18, -8, 0, 0)
+        ins(18, "HAT", 0x51); s[Song.INSTR + 18 * 16 + Song.I_LEN] = 3
+        ins(19, "OPEN", 0x72)
+        ins(20, "CRASH", 0xB4)
+        ins(21, "TOM", 0xD1, short = 1, table = 30); drop(30, 9, 7, 5, 3, 1, 0, 0)
+        ins(22, "CLAP", 0xC1)
+    }
+
+    /** k kick, s snare, g quiet snare, S clap, h closed and o open hat, c crash, 1 to 3 toms */
+    fun hit(s: Song, phrase: Int, row: Int, c: Char) {
+        val (note, ins) = when (c) {
+            'k' -> 18 to 16; 's' -> 80 to 17; 'g' -> 84 to 17; 'S' -> 88 to 22; 'h' -> 104 to 18; 'o' -> 102 to 19
+            'c' -> 94 to 20; '1' -> 46 to 21; '2' -> 50 to 21; '3' -> 54 to 21
+            else -> return
+        }
+        val a = Song.PHRASE + (phrase * 16 + row) * 4
+        s[a] = note; s[a + 1] = ins
+        when (c) {
+            'g' -> { s[a + 2] = Cmd.id('E'); s[a + 3] = 0x51 }
+            'S' -> { s[a + 2] = Cmd.id('R'); s[a + 3] = 0xF2 }
+        }
+    }
+
     fun fill(s: Song) {
         s.clear()
         s.name = "FIRST LIGHT"
@@ -17,10 +54,10 @@ object Demo {
             for ((k, v) in p) s[Song.INSTR + i * 16 + k] = v
         }
         ins(0, Song.T_PULSE, "LEAD", Song.I_ENV to 0xB6, Song.I_SHAPE to 1, Song.I_VIB to 0x52, Song.I_TABLE to 0)
-        ins(1, Song.T_PULSE, "ARP", Song.I_ENV to 0x72, Song.I_SHAPE to 2, Song.I_PAN to 1)
+        ins(1, Song.T_PULSE, "ARP", Song.I_ENV to 0x92, Song.I_SHAPE to 2)
         ins(2, Song.T_WAVE, "BASS", Song.I_SHAPE to 0, Song.I_WLEN to 9, Song.I_WSPD to 2)
-        ins(3, Song.T_KIT, "DRUMS")
-        ins(4, Song.T_NOISE, "HAT", Song.I_ENV to 0x61, Song.I_PAN to 2)
+        ins(3, Song.T_KIT, "KIT")
+        drums(s)
         // The lead opens with a brighter, thinner tone for one tick.
         s[Song.TABLE + 2] = Cmd.id('W'); s[Song.TABLE + 3] = 0
         s[Song.TABLE + 6 + 2] = Cmd.id('W'); s[Song.TABLE + 6 + 3] = 1
@@ -55,25 +92,18 @@ object Demo {
             row(12 + b, 12, low + 7, 2, 'K', 5)
         }
 
-        // Drums: 10 plain, 11 with a fill. Kit note 1 is BD1, 3 SD1, 5 CHH, 6 OHH.
-        for (p in 16..17) for (r in 0..15) when {
-            r % 8 == 4 -> row(p, r, 3, 3)
-            r == 0 || r == 10 || r == 7 -> row(p, r, 1, 3)
-            r == 14 -> row(p, r, 6, 3)
-            r % 2 == 0 -> row(p, r, 5, 3)
-            else -> row(p, r, 100, 4)
-        }
-        row(17, 12, 3, 3); row(17, 13, 3, 3); row(17, 14, 11, 3); row(17, 15, 9, 3)
-        // Intro drums: hats only.
-        for (r in 0..15 step 2) row(18, r, 100, 4)
+        // Drums: 10 plain, 11 with a fill, 12 hats only. 13 plays drum samples on the wave channel.
+        fun beat(p: Int, t: String) = t.forEachIndexed { r, c -> hit(s, p, r, c) }
+        beat(16, "khhhshhkhhkhshoh"); beat(17, "khhhshhkhhkhss31"); beat(18, "h.h.h.h.h.h.h.h.")
+        for ((r, n) in listOf(0 to 1, 4 to 3, 7 to 1, 10 to 1, 12 to 3)) row(19, r, n, 3)
 
         fun chain(c: Int, vararg p: Int) = p.forEachIndexed { r, x -> s[Song.CHAIN + (c * 16 + r) * 2] = x }
         chain(0, 0, 1, 2, 3); chain(1, 4, 5, 6, 7); chain(2, 8, 9, 10, 11); chain(3, 12, 13, 14, 15)
-        chain(4, 16, 16, 16, 17); chain(5, 18, 18, 18, 17)
+        chain(4, 16, 16, 16, 17); chain(5, 18, 18, 18, 17); chain(6, 19, 19, 19, 19)
 
         fun line(r: Int, vararg c: Int) = c.forEachIndexed { i, x -> s[Song.SONG + r * 4 + i] = x }
         // Chain 07 is four silent bars, so that a resting channel stays in step.
         chain(7, 0x21, 0x21, 0x21, 0x21)
-        line(0, 0, 2, 7, 5); line(1, 0, 2, 3, 4); line(2, 1, 2, 3, 4); line(3, 7, 2, 3, 4)
+        line(0, 0, 2, 6, 5); line(1, 0, 2, 3, 4); line(2, 1, 2, 3, 4); line(3, 7, 2, 3, 4)
     }
 }

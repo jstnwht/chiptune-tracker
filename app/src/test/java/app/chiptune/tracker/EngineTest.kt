@@ -18,7 +18,7 @@ class EngineTest {
         if (type != Song.T_WAVE && type != Song.T_KIT) this[Song.INSTR + Song.I_ENV] = 0xF0
     }
 
-    private fun play(s: Song, seconds: Double, f: (Engine) -> Unit = { it.playPhrase(0, 0, 0) }): DoubleArray {
+    private fun play(s: Song, seconds: Double, ch: Int = 0, f: (Engine) -> Unit = { it.playPhrase(ch, 0, 0) }): DoubleArray {
         val e = Engine(s, rate, 1); f(e)
         val n = (seconds * rate).toInt(); val b = ShortArray(n * 2); e.render(b, n)
         return DoubleArray(n) { b[it * 2] / 32768.0 }
@@ -50,7 +50,7 @@ class EngineTest {
         near(261.6, pitch(play(s, .5), .05, .3))
         note(s, 0, 34); near(440.0, pitch(play(s, .5), .05, .3))
         val w = plain(Song.T_WAVE); w[Song.SYNTH + Song.SY_END_CUT] = 0x60; Synth.generate(w, 0); note(w, 0, 34)
-        near(220.0, pitch(play(w, .5), .05, .3))
+        near(220.0, pitch(play(w, .5, 2), .05, .3))
     }
 
     @Test fun rowsFollowTempoAndGroove() {
@@ -121,9 +121,9 @@ class EngineTest {
 
     @Test fun noiseIsNoiseAndKitsSound() {
         val s = plain(Song.T_NOISE); note(s, 0, 80)
-        assertTrue(rms(play(s, .3), .05, .2) > .03)
+        assertTrue(rms(play(s, .3, 3), .05, .2) > .03)
         val k = plain(Song.T_KIT)
-        for (i in 1..16) { note(k, 0, i); assertTrue(Kit.NAMES[i - 1], rms(play(k, .1), .0, .03) > .02) }
+        for (i in 1..16) { note(k, 0, i); assertTrue(Kit.NAMES[i - 1], rms(play(k, .1, 2), .0, .03) > .02) }
     }
 
     @Test fun silentWhenStopped() {

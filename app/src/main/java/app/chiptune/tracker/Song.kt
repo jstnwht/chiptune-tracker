@@ -76,6 +76,8 @@ class Song {
     fun resetInstr(i: Int, type: Int) =
         System.arraycopy(defaultInstr(type), 0, d, INSTR + i * 16, 16)
 
+    fun instrType(i: Int) = this[INSTR + (i and 63) * 16 + I_TYPE] and 3
+
     // ---- finding free slots -------------------------------------------------------------
 
     fun chainEmpty(c: Int) = (0 until 16).all { this[CHAIN + (c * 16 + it) * 2] == NONE }
@@ -209,6 +211,14 @@ class Song {
         const val SY_END_VOL = 7
         const val SY_END_CUT = 8
         const val SY_END_WARP = 9
+
+        /** Each channel has its own kind of sound: square waves, waves (or drum samples), and noise. */
+        fun plays(ch: Int, type: Int) = when (ch) {
+            0, 1 -> type == T_PULSE
+            2 -> type == T_WAVE || type == T_KIT
+            else -> type == T_NOISE
+        }
+        val CHANNEL_TYPE = intArrayOf(T_PULSE, T_PULSE, T_WAVE, T_NOISE)
 
         fun bpmOf(v: Int) = if (v < 40) v + 256 else v
 
