@@ -102,6 +102,23 @@ class NesTest {
         put(0, 0, "C3", fx = "F03"); shown(.1); assertEquals(3, engine.speed)
     }
 
+    /** Details that work as in FamiTracker. */
+    @Test fun effectsEndWhereTheyShould() {
+        plain(); val from = NesDemo.note("C3")
+        fun from(at: Double) { engine.stop(); play(.01); engine.playFrame(0); play(at) }
+        // Q is for one note. The next one starts on its own pitch.
+        put(0, 0, "C3", fx = "Q07"); put(0, 4, "C5"); song[song.cell(0, 0, 4) + 1] = NesSong.NONE
+        from(.43); assertEquals(from + 24, engine.voices[0].shown)
+        // A cut that comes later than the next note doesn't cut that one.
+        put(0, 0, "C3", fx = "S20"); from(1.0); assertTrue(engine.voices[0].loud > .9f)
+        // V sets the width of an instrument without one, and an instrument with one keeps its own.
+        fun high(): Double { from(.02); val x = play(.3); val mid = (x.max() + x.min()) / 2; return x.count { it > mid } / x.size.toDouble() }
+        put(0, 0, "C2", fx = "V01"); assertEquals(.5, high(), .03)
+        song.setMacro(0, NesSong.DUTY, emptyList()); assertEquals(.25, high(), .03)
+        // Slides move the noise as well.
+        put(3, 0, "C0", fx = "101"); song[song.cell(3, 0, 0) + 3] = Fx.id('1'); from(.09); assertTrue(engine.voices[3].shown > 3)
+    }
+
     @Test fun jumpsStopsAndSongEnd() {
         plain(); song[NesSong.ROWS] = 8; song[NesSong.FRAMES] = 3
         for (f in 0..2) song[song.order(f, 0)] = f

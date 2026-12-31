@@ -219,9 +219,11 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   structure, limits and features.
 - [Little Sound Dj effects commands](https://battleofthebits.com/lyceum/View/Little%20Sound%20Dj%20Effects%20Commands)
   on Battle of the Bits was the reference for what each command does.
-- [FamiTracker](http://famitracker.com/) is the inspiration for the NES screens, instruments and effect letters, with the
-  [Dn-FamiTracker effect list](https://dn-programming-core-management.github.io/Dn-help/hlp/effect_list.htm) as the
-  reference. This app has no code from either, and can't open their files.
+- [FamiTracker](https://github.com/HertzDevil/famitracker-all) by Jonathan Liss is the inspiration for the NES screens and
+  instruments. Its source and the
+  [Dn-FamiTracker effect list](https://dn-programming-core-management.github.io/Dn-help/hlp/effect_list.htm) were the
+  references for what the effects do. The 16 vibrato depths come from it, and the rest is this app's own code. The app
+  can't open FamiTracker files.
 - The [NESdev Wiki](https://www.nesdev.org/wiki/VRC6_audio) and its
   [APU reference](https://www.nesdev.org/apu_ref.txt) were the references for the NES and VRC6 sound chips.
 - The 5x7 letters are the classic font from the
@@ -244,5 +246,7 @@ These parts come from others and keep their own licenses:
 
 - The letters in `Pixels.kt` are from the Adafruit GFX Library, Copyright (c) 2012 Adafruit Industries, BSD
   2-Clause: `licenses/Adafruit-GFX-BSD-2-Clause.txt`
+- The vibrato depths in `NesEngine.kt` are from FamiTracker, Copyright (C) 2005-2014 Jonathan Liss, GNU General Public
+  License, version 2 or later
 - The APK contains the Kotlin standard library, Copyright JetBrains s.r.o. and Kotlin contributors, Apache 2.0:
   `licenses/Kotlin-Apache-2.0.txt`

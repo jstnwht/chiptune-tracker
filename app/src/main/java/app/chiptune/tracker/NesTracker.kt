@@ -948,7 +948,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 "!TAP A CHANNEL'S NAME", "MUTE IT. HOLD: ONLY THAT ONE"),
             arrayOf("THE VRC6 CHIP",
                 "!PROJ, VRC6 CHIP", "THREE MORE CHANNELS. SOME JAPANESE GAMES", "HAD THIS CHIP IN THE CARTRIDGE.",
-                "!VP1 VP2", "SQUARE WAVES WITH 8 WIDTHS, DUTY 0 TO 7", "!SAW", "A BUZZING SAWTOOTH. DUTY 1 IS LOUDER",
+                "!VP1 VP2", "SQUARE WAVES WITH 8 WIDTHS, DUTY 0 TO 7", "!SAW", "A BUZZING SAWTOOTH. DUTY 1 IS HARSHER",
                 "!TURNING IT OFF", "HIDES THE CHANNELS AND KEEPS THEIR NOTES,", "ALSO IN THE SAVED FILE. TURN IT ON AGAIN", "AND EVERYTHING IS BACK."),
             arrayOf("WRITING NOTES",
                 "!A", "PUT IN THE LAST NOTE", "!A, A", "CUT ---", "!A, A, A", "RELEASE ===", "!HOLD A + D-PAD", "CHANGE IT. UP AND DOWN: BY AN OCTAVE",
