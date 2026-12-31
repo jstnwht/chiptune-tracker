@@ -89,6 +89,16 @@ class ViewTest {
         for (p in GenTracker.Page.entries.take(10)) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.screen) }
     }
 
+    @Test fun commodorePictures() {
+        val s = SidSong().also { SidDemo.fill(it) }; val e = SidEngine(s, 48000, 1); val t = SidTracker(s, e, FakeHost()); val v = view(1080, 2400, t)
+        e.playSong(0); e.render(ShortArray(48000 * 4), 48000 * 2)
+        for (p in SidTracker.Page.entries) { t.goTo(p); shot(v, "sid_${p.name.lowercase()}") }
+        t.goTo(SidTracker.Page.HELP); repeat(10) { t.tap(80, 100); shot(v, "sid_help${it + 2}") }
+        t.goTo(SidTracker.Page.SONG); repeat(3) { t.press(Btn.RIGHT); t.releaseAll() }; t.goTo(SidTracker.Page.CHAIN); t.goTo(SidTracker.Page.PHRASE); shot(v, "sid_dig")
+        t.goTo(SidTracker.Page.INSTR); shot(v, "sid_dig_inst")
+        for (p in SidTracker.Page.entries.take(10)) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.screen) }
+    }
+
     /** From one system to the other and back, keeping both songs, and an old song file still opens. */
     @Test fun changingSystemsKeepsBothSongs() {
         val old = javaClass.getResourceAsStream("/oldest-gb.chip")!!.readBytes()

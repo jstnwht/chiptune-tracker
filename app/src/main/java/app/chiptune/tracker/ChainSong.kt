@@ -3,7 +3,7 @@ package app.chiptune.tracker
 /** A phrase, or a pattern on the NES, where it is first heard: on channel [ch], in song row [row] and step [step] of its chain. */
 class Part(val number: Int, val ch: Int, val row: Int, val step: Int, val chain: Int, var uses: Int)
 
-/** What the trackers of the Game Boy and the Genesis have in common: a song of chains, chains of phrases, tables and grooves. */
+/** What all trackers but the NES one have in common: a song of chains, chains of phrases, tables and grooves. */
 abstract class ChainSong(size: Int, val channels: Int, private val instrSize: Int, private val tableCell: Int, private val letters: String) : Cells(size) {
     var name: String
         get() = readText(NAME, 16)
@@ -209,7 +209,7 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
     }
 
     /**
-     * Gives chains and phrases new numbers in the order the song plays them. Each channel starts at a round hundred, so that a number
+     * Gives chains and phrases new numbers in the order the song plays them. Each channel starts at a round hundred (in hexadecimal), so that a number
      * tells its channel. Nothing sounds different, and ones that the song doesn't play come last.
      */
     fun sortNumbers() {
@@ -221,7 +221,7 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
             if (c !in chains) number(chains, c, nextChain++)
             for (k in 0..15) this[CHAIN + (c * 16 + k) * 2].let { if (it != NONE && it !in phrases) number(phrases, it, nextPhrase++) }
         }
-        fun round(n: Int) = (n + 99) / 100 * 100
+        fun round(n: Int) = (n + 255) / 256 * 256
         for (c in 0 until channels) {
             nextChain = round(nextChain); nextPhrase = round(nextPhrase)
             for (r in 0 until rows) this[SONG + r * channels + c].let { if (it != NONE) chain(it) }

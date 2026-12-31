@@ -2,57 +2,32 @@ package app.chiptune.tracker
 
 import app.chiptune.tracker.Cells.Companion.NONE
 
-/**
- * How numbers look and how the direction pad changes them. A number is a decimal one, unless it is really two small values, such
- * as the speed and the depth of a vibrato. Those keep one hexadecimal digit each, with a dot between them: 4.7. The same letter
- * looks the same on every system.
- */
+/** How numbers look, which is hexadecimal everywhere but in the tempo, and how the direction pad changes the value of a command. */
 object Values {
-    enum class Look { PAIR, NUMBER, SIGNED, HOP }
-
-    fun look(c: Char, nes: Boolean = false) = when (c) {
-        'A', 'D', 'G', 'K', 'L', 'N', 'T', 'X', 'Y', '3' -> Look.NUMBER
-        'J' -> if (nes) Look.NUMBER else Look.PAIR // a frame to jump to, but two depths of the Genesis's LFO
-        'F', 'P', 'U' -> Look.SIGNED
-        'H' -> Look.HOP
-        else -> Look.PAIR
-    }
-
     private fun digit(v: Int) = "0123456789ABCDEF"[v and 15]
-    fun pair(v: Int) = "${digit(v shr 4)}.${digit(v)}"
-    fun signed(v: Int) = v.toByte().toInt().let { if (it > 0) "+$it" else "$it" }
-    /** Numbers of things have two digits or more. */
-    fun number(v: Int) = if (v == NONE) "--" else if (v < 10) "0$v" else "$v"
+    /** Two digits, or more for numbers past FF. */
+    fun number(v: Int): String = if (v == NONE) "--" else if (v > 255) Integer.toHexString(v).uppercase() else "${digit(v shr 4)}${digit(v)}"
+    /** One digit, for settings that need no more. */
+    fun small(v: Int) = if (v < 16) "${digit(v)}" else number(v)
 
-    /** The value [v] of command [c]. */
-    fun text(c: Char, v: Int, nes: Boolean = false) = when (look(c, nes)) {
-        Look.PAIR -> pair(v)
-        Look.SIGNED -> signed(v)
-        Look.HOP -> if (v == 0xFF) "END" else if (nes || v < 16) number(v) else "${digit(v shr 4)}>${number(v and 15)}"
-        Look.NUMBER -> if (v == NONE) "OFF" else number(v)
-    }
+    /** The value [v] of a command. Only a table has no number to show, when it stops one. */
+    fun text(v: Int) = if (v == NONE) "OFF" else number(v)
 
-    /** The value after moving [right] and [up] steps. Up and down change a pair's first digit, and others by ten. */
-    fun step(c: Char, v: Int, right: Int, up: Int, nes: Boolean = false): Int = when (look(c, nes)) {
-        Look.PAIR, Look.HOP -> (v + right + up * 16) and 255
-        Look.SIGNED -> signedStep(v, right + up * 10)
-        Look.NUMBER -> {
-            val by = right + up * 10
-            when (c) {
-                // Below the first table is the end of all tables.
-                'A' -> if (v == NONE) (if (by > 0) 0 else NONE) else if (v + by < 0) NONE else (v + by).coerceAtMost(ChainSong.TABLES - 1)
-                'G' -> (v + by).coerceIn(0, ChainSong.GROOVES - 1)
-                'T' -> if (nes) (v + by).coerceIn(32, 999) else (v + by).coerceIn(ChainSong.SLOWEST, ChainSong.FASTEST)
-                'J' -> (v + by).coerceIn(0, Cells.MANY - 1)
-                'X' -> (v + right + up).coerceIn(0, 7)
-                'Y' -> (v + right + up).coerceIn(0, 15)
-                'N' -> (v + right + up).coerceIn(if (nes) 1 else 0, if (nes) 31 else 8)
-                else -> (v + by).coerceIn(0, 255)
-            }
+    /** What the bottom line says about a command, given its [help]. */
+    fun help(c: Char, v: Int, help: String) = if (c == 'T') "TEMPO, $v BPM" else help
+
+    /** The value of command [c] after moving [right] and [up] steps. Up and down change the second digit from the right. */
+    fun step(c: Char, v: Int, right: Int, up: Int, nes: Boolean = false, most: Int = 255): Int {
+        val by = right + up * 16
+        return when (c) {
+            // Below the first table is the end of all tables.
+            'A' -> if (v == NONE) (if (by > 0) 0 else NONE) else if (v + by < 0) NONE else (v + by).coerceAtMost(ChainSong.TABLES - 1)
+            'G' -> (v + by).coerceIn(0, ChainSong.GROOVES - 1)
+            'T' -> if (nes) (v + by).coerceIn(32, 999) else (v + by).coerceIn(ChainSong.SLOWEST, ChainSong.FASTEST)
+            'J' -> if (nes) (v + by).coerceIn(0, Cells.MANY - 1) else (v + by) and 255
+            else -> if (most < 255) (v + right + up).coerceIn(0, most) else (v + by) and 255
         }
     }
-
-    fun signedStep(v: Int, by: Int) = (v.toByte() + by).coerceIn(-128, 127) and 255
 
     /** How far apart a text's letters stand so that it fits in [room] pixels. */
     fun spread(s: String, room: Int) = minOf(Pixels.CW, room / maxOf(1, s.length))

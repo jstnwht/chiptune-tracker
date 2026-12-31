@@ -39,7 +39,7 @@ class OrganizeTest {
         val names = (0..3).map { c -> s.parts(c).size }
         s.sortNumbers()
         assertArrayEquals(was, sound(s))
-        for (c in 0..3) { val n = s.parts(c); assertEquals(names[c], n.size); assertEquals(n.map { it.number }.sorted(), n.map { it.number }); assertEquals(0, n[0].number % 100) }
+        for (c in 0..3) { val n = s.parts(c); assertEquals(names[c], n.size); assertEquals(n.map { it.number }.sorted(), n.map { it.number }); assertEquals(0, n[0].number % 256) }
         assertEquals(listOf("KEEP"), s.spare().map { s.phraseName(it.number) })
         val n = NesSong().also { NesDemo.fill(it) }
         fun out() = java.util.Arrays.hashCode(java.io.ByteArrayOutputStream().also { o -> NesEngine.export(n, 22050) { b, k -> for (i in 0 until k * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray())
@@ -111,11 +111,12 @@ class OrganizeTest {
     }
 
     @Test fun valuesReadTheSameEverywhere() {
-        assertEquals("4.7", Values.text('V', 0x47)); assertEquals("120", Values.text('T', 120)); assertEquals("-3", Values.text('P', 0xFD)); assertEquals("END", Values.text('H', 255))
-        assertEquals("OFF", Values.text('A', ChainSong.STOP)); assertEquals("12", Values.text('A', 12)); assertEquals("2>05", Values.text('H', 0x25)); assertEquals("3.7", Values.text('C', 0x37, true))
-        for (c in (Cmd.LETTERS + GenCmd.LETTERS + Fx.LETTERS).toSet() - '-') for (nes in listOf(false, true)) {
+        assertEquals("47", Values.text(0x47)); assertEquals("FD", Values.text(0xFD)); assertEquals("1A3", Values.text(0x1A3)); assertEquals("0C", Values.number(12)); assertEquals("270F", Values.number(9999))
+        assertEquals("OFF", Values.text(ChainSong.STOP)); assertEquals("--", Values.number(NONE)); assertEquals("TEMPO, 120 BPM", Values.help('T', 120, ""))
+        assertEquals(0x57, Values.step('V', 0x47, 0, 1)); assertEquals(0xFF, Values.step('P', 0, -1, 0)); assertEquals(7, Values.step('X', 7, 1, 0, most = 7))
+        for (c in (Cmd.LETTERS + GenCmd.LETTERS + SidCmd.LETTERS + Fx.LETTERS).toSet() - '-') for (nes in listOf(false, true)) {
             var v = Values.step(c, 0, 0, 0, nes)
-            repeat(400) { v = Values.step(c, v, if (it % 3 == 0) -1 else 1, if (it % 7 == 0) -1 else if (it % 5 == 0) 1 else 0, nes); assertTrue("$c $v", Values.text(c, v, nes).length <= 4 && (v == NONE || v in 0..9999)) }
+            repeat(400) { v = Values.step(c, v, if (it % 3 == 0) -1 else 1, if (it % 7 == 0) -1 else if (it % 5 == 0) 1 else 0, nes); assertTrue("$c $v", Values.text(v).length <= 4 && (v == NONE || v in 0..9999)) }
         }
         // Down from the first table stops tables, and up starts them again.
         assertEquals(ChainSong.STOP, Values.step('A', 0, -1, 0)); assertEquals(0, Values.step('A', ChainSong.STOP, 1, 0))

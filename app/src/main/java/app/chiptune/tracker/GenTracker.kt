@@ -291,7 +291,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         l += listOf(Cell(6, 3, Kind.NUM, a + S.I_FB, "FEEDB", 7, w = 1, help = "OP 1 ON ITSELF"))
         // One slider for the whole tone: the operators that aren't heard decide how bright it is.
         val shapers = (0..3).filter { !heard(it) }
-        l += listOf(Cell(6, 4, Kind.NUM, label = "TONE", text = if (shapers.isEmpty()) "--" else "${shapers.sumOf { song[opAddr(it, S.O_LEVEL)] } / shapers.size}", w = 2,
+        l += listOf(Cell(6, 4, Kind.NUM, label = "TONE", text = if (shapers.isEmpty()) "--" else Values.number(shapers.sumOf { song[opAddr(it, S.O_LEVEL)] } / shapers.size), w = 2,
             help = "MORE = BRIGHTER", onEdit = { d ->
                 if (shapers.none { song[opAddr(it, S.O_LEVEL)] + d !in 0..127 }) for (o in shapers) song[opAddr(o, S.O_LEVEL)] += d
                 hearInstr()
@@ -558,7 +558,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         uses = if (screen == Page.CHAIN) song.chainUses(chain) else song.uses(phrase)
         val at = if (screen == Page.PHRASE && phrase !in song.steps(chain)) null else song.rowOf(chain, ch, songRow)
         place = if (uses == 0) "NOT IN THE SONG" else if (at == null) "PLAYED ${uses}X"
-            else "${CHANNELS[at.second]} ROW ${at.first} ${song.partName(at.first)}".trim() + if (uses > 1) " ${uses}X" else ""
+            else "${CHANNELS[at.second]} ROW ${Values.number(at.first)} ${song.partName(at.first)}".trim() + if (uses > 1) " ${uses}X" else ""
     }
 
     // Said once each time one is opened, as a change to something that plays in many places is easily made by mistake.
@@ -691,10 +691,10 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 val r = curRow[Page.CHAIN.ordinal] + dy
                 if (r in 0..15) phraseOfChain(r)
             }
-            Page.INSTR -> instr = (instr + dx - dy * 10).coerceIn(0, ChainSong.INSTRS - 1)
-            Page.TABLE -> table = (table + dx - dy * 10).coerceIn(0, ChainSong.TABLES - 1)
-            Page.GROOVE -> groove = (groove + dx - dy * 10).coerceIn(0, ChainSong.GROOVES - 1)
-            Page.SHAPE -> instr = (instr + dx - dy * 10).coerceIn(0, ChainSong.INSTRS - 1)
+            Page.INSTR -> instr = (instr + dx - dy * 16).coerceIn(0, ChainSong.INSTRS - 1)
+            Page.TABLE -> table = (table + dx - dy * 16).coerceIn(0, ChainSong.TABLES - 1)
+            Page.GROOVE -> groove = (groove + dx - dy * 16).coerceIn(0, ChainSong.GROOVES - 1)
+            Page.SHAPE -> instr = (instr + dx - dy * 16).coerceIn(0, ChainSong.INSTRS - 1)
             Page.DRAW -> { oper = (oper + dx).mod(4); instr = (instr - dy).coerceIn(0, ChainSong.INSTRS - 1) }
             else -> move(dx, dy)
         }
@@ -825,7 +825,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         if (isEmpty(c)) insert(c)
         else {
             val v = song[c.addr]
-            val big = when (c.kind) { Kind.NOTE -> 12; Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; Kind.NUM -> if (c.max > 15) 10 else 1; Kind.HEX -> 16; else -> 10 }
+            val big = when (c.kind) { Kind.NOTE -> 12; Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; Kind.NUM -> if (c.max > 255) 10 else if (c.max > 15) 16 else 1; else -> 16 }
             val step = dx - dy * big
             song[c.addr] = when (c.kind) {
                 Kind.NOTE -> (v + step).let { if (it in 1..S.NOTE_MAX) it else v }
@@ -835,8 +835,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 Kind.CMD -> (v + step).mod(GenCmd.LETTERS.length)
                 Kind.CHOICE -> (v + step).mod(c.max + 1)
                 Kind.NUM, Kind.WAVE -> (v + step).coerceIn(c.min, c.max)
-                Kind.SIGNED -> Values.signedStep(v, step)
-                Kind.VALUE -> Values.step(letter(c.addr - 1), v, dx, -dy)
+                Kind.VALUE -> letter(c.addr - 1).let { Values.step(it, v, dx, -dy, most = when (it) { 'X' -> 7; 'N' -> 8; 'Y' -> 15; else -> 255 }) }
                 else -> (v + step) and 255
             }
             if (c.kind == Kind.CMD) song[c.addr + 1] = lastVal[song[c.addr]]
@@ -1197,7 +1196,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
             val r = i + if (screen == Page.SONG) songTop else 0
             val y = i + 2
             if (r % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            "$r".let { p.textAt(0, y * 10, it, if (screen == Page.SONG && song.rowName(r).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
+            (if (screen == Page.SONG) Values.number(r) else Values.small(r)).let { p.textAt(0, y * 10, it, if (screen == Page.SONG && song.rowName(r).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
             val marked = markRow >= 0 && r in minOf(markRow, row)..maxOf(markRow, row)
             gridRow(r).forEachIndexed { cI, c ->
                 val inMark = marked && cI in minOf(markCol, col)..maxOf(markCol, col)
@@ -1251,7 +1250,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
             c == null -> ""
             isGrid && (c.kind == Kind.CMD || c.kind == Kind.VALUE) -> {
                 val cmd = song[if (c.kind == Kind.CMD) c.addr else c.addr - 1]
-                if (cmd == 0) "COMMAND" else GenCmd.HELP[cmd]
+                if (cmd == 0) "COMMAND" else Values.help(letter(if (c.kind == Kind.CMD) c.addr else c.addr - 1), song[if (c.kind == Kind.CMD) c.addr + 1 else c.addr], GenCmd.HELP[cmd])
             }
             screen == Page.PHRASE && c.kind == Kind.INSTR && song[c.addr] != NONE ->
                 TYPES[song[S.INSTR + song[c.addr] * S.ISIZE] and 3] + " " + song.instrName(song[c.addr])
@@ -1292,10 +1291,10 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
             }
             Kind.CMD -> GenCmd.LETTERS[v.coerceIn(0, GenCmd.LETTERS.length - 1)].toString()
             Kind.CHOICE -> c.choices!![v.coerceIn(0, c.max)]
-            Kind.NUM -> "$v"
-            Kind.SIGNED -> Values.signed(v)
-            Kind.VALUE -> if (song[c.addr - 1] == 0) "--" else Values.text(letter(c.addr - 1), v)
-            else -> Values.pair(v)
+            // The tempo is the only setting with a plain number.
+            Kind.NUM -> if (c.max > 255) "$v" else if (c.max > 15) Values.number(v) else Values.small(v)
+            Kind.VALUE -> if (song[c.addr - 1] == 0) "--" else Values.text(v)
+            else -> Values.number(v)
         }
     }
 
@@ -1327,8 +1326,8 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         private val DETUNES = arrayOf("-3", "-2", "-1", "0", "+1", "+2", "+3")
         private val TREMS = arrayOf("-", "ON")
         private val OP_NAMES = arrayOf("LEVEL", "MULT", "TUNE", "ATTK", "DECAY", "HOLD", "FADE", "REL", "KEY", "TREM", "LOOP")
-        private val OP_HELP = arrayOf("", "X NOTE, 0 = HALF", "SLIGHTLY OFF = FAT", "31=AT ONCE, LOW=SLOW", "31=FAST, 0=NONE", "WHERE DECAY ENDS",
-            "AFTER DECAY, 0=NONE", "WHEN LET GO, 15=FAST", "HIGH NOTES SHORTER", "FOLLOW THE LFO", "1-8: REPEAT, TURN...")
+        private val OP_HELP = arrayOf("", "X NOTE, 0 = HALF", "SLIGHTLY OFF = FAT", "1F=AT ONCE, LOW=SLOW", "1F=FAST, 0=NONE", "WHERE DECAY ENDS",
+            "AFTER DECAY, 0=NONE", "WHEN LET GO, F=FAST", "HIGH NOTES SHORTER", "FOLLOW THE LFO", "1-8: REPEAT, TURN...")
 
         /** Where each algorithm's operators stand, across and down. */
         private val SPOTS = arrayOf(
@@ -1353,8 +1352,8 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 "!TAP A PHRASE'S TITLE", "GIVE IT A NAME", "!TAP A SONG ROW NO.", "NAME THE PART THAT", "STARTS THERE", "!PROJ, SORT NUMBERS",
                 "NUMBERS IN SONG ORDER", "EACH CHANNEL STARTS", "AT A NEW HUNDRED. IT", "SOUNDS THE SAME"),
             arrayOf("NUMBERS",
-                "!12", "MOST NUMBERS. A + UP", "OR DOWN: BY TEN", "!3.7", "TWO VALUES IN ONE, 0", "TO 9, THEN A TO F. UP", "CHANGES THE FIRST AND", "RIGHT THE SECOND",
-                "!+2 -5", "HIGHER OR LOWER", "!OFF, END", "A, OFF: STOPS A TABLE", "H, END: SILENCE"),
+                "!00 TO FF", "0 TO 9, THEN A TO F.", "10 IS SIXTEEN. AFTER", "FF COMES 100", "!HOLD A + UP, DOWN", "CHANGES THE FIRST OF",
+                "TWO DIGITS", "!HOLD A + LEFT, RIGHT", "CHANGES THE LAST ONE", "!PROJ, TEMPO", "PLAIN BEATS A MINUTE"),
             arrayOf("COPYING",
                 "!SELECT + B", "START MARKING, THEN", "MOVE. AGAIN: MARK", "COLUMN, THEN ALL", "!B", "COPY THE MARK",
                 "!B + A", "CUT THE MARK", "!SELECT + A", "PASTE", "!SELECT + B, THEN A", "CLONE THE NUMBER",

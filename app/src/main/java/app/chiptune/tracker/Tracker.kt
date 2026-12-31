@@ -323,7 +323,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         Cell(16, 15, Kind.ACTION, text = "SAVE>", w = 5, help = "A: SAVE AS PRESET", action = { savePreset(kind) }),
         Cell(16, 16, Kind.ACTION, text = "LOAD>", w = 5, help = "A: PICK A PRESET", action = { presetKind = kind; goTo(Screen.PRESETS) }))
 
-    private fun synthPicker(r: Int) = Cell(9, r, Kind.NUM, label = "SYNTH", text = "$synth", w = 5,
+    private fun synthPicker(r: Int) = Cell(9, r, Kind.NUM, label = "SYNTH", text = Values.number(synth), w = 5,
         help = "A+LEFT/RIGHT: CHANGE", onEdit = { synth = (synth + it).coerceIn(0, Song.SYNTHS - 1) })
 
     private fun synthCells(): List<List<Cell>> {
@@ -363,7 +363,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 for (f in 0..15) if (f != frame) song.copy(a, Song.WAVE + (synth * 16 + f) * 32, 32)
                 say("ALL 16 ARE THE SAME")
             })),
-            listOf(Cell(6, 15, Kind.NUM, label = "WAVE", text = "${frame + 1} OF 16", w = 8, help = "A+LEFT/RIGHT: CHANGE",
+            listOf(Cell(6, 15, Kind.NUM, label = "WAVE", text = "${Values.small(frame)} OF 0-F", w = 8, help = "A+LEFT/RIGHT: CHANGE",
                 onEdit = { frame = (frame + it).mod(16) })),
         )
     }
@@ -624,7 +624,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         uses = if (screen == Screen.CHAIN) song.chainUses(chain) else song.uses(phrase)
         val at = if (screen == Screen.PHRASE && phrase !in song.steps(chain)) null else song.rowOf(chain, ch, songRow)
         place = if (uses == 0) "NOT IN THE SONG" else if (at == null) "PLAYED ${uses}X"
-            else "${CHANNELS[at.second]} ROW ${at.first} ${song.partName(at.first)}".trim() + if (uses > 1) " ${uses}X" else ""
+            else "${CHANNELS[at.second]} ROW ${Values.number(at.first)} ${song.partName(at.first)}".trim() + if (uses > 1) " ${uses}X" else ""
     }
 
     // Said once each time one is opened, as a change to something that plays in many places is easily made by mistake.
@@ -753,10 +753,10 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 val r = curRow[Screen.CHAIN.ordinal] + dy
                 if (r in 0..15) phraseOfChain(r)
             }
-            Screen.INSTR -> instr = (instr + dx - dy * 10).coerceIn(0, ChainSong.INSTRS - 1)
-            Screen.TABLE -> table = (table + dx - dy * 10).coerceIn(0, ChainSong.TABLES - 1)
-            Screen.GROOVE -> groove = (groove + dx - dy * 10).coerceIn(0, ChainSong.GROOVES - 1)
-            Screen.SYNTH -> synth = (synth + dx - dy * 10).coerceIn(0, Song.SYNTHS - 1)
+            Screen.INSTR -> instr = (instr + dx - dy * 16).coerceIn(0, ChainSong.INSTRS - 1)
+            Screen.TABLE -> table = (table + dx - dy * 16).coerceIn(0, ChainSong.TABLES - 1)
+            Screen.GROOVE -> groove = (groove + dx - dy * 16).coerceIn(0, ChainSong.GROOVES - 1)
+            Screen.SYNTH -> synth = (synth + dx - dy * 16).coerceIn(0, Song.SYNTHS - 1)
             Screen.WAVE -> { frame = (frame + dx).mod(16); synth = (synth - dy).coerceIn(0, Song.SYNTHS - 1) }
             else -> move(dx, dy)
         }
@@ -888,7 +888,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         if (isEmpty(c)) insert(c)
         else {
             val v = song[c.addr]
-            val big = when (c.kind) { Kind.NOTE -> 12; Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; Kind.NUM -> if (c.max > 15) 10 else 1; Kind.HEX -> 16; else -> 10 }
+            val big = when (c.kind) { Kind.NOTE -> 12; Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; Kind.NUM -> if (c.max > 255) 10 else if (c.max > 15) 16 else 1; else -> 16 }
             val step = dx - dy * big
             song[c.addr] = when (c.kind) {
                 Kind.NOTE -> (v + step).let { if (it in 1..Song.NOTE_MAX) it else v }
@@ -898,7 +898,6 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 Kind.CMD -> (v + step).mod(Cmd.LETTERS.length)
                 Kind.CHOICE -> (v + step).mod(c.max + 1)
                 Kind.NUM, Kind.WAVE -> (v + step).coerceIn(c.min, c.max)
-                Kind.SIGNED -> Values.signedStep(v, step)
                 Kind.VALUE -> Values.step(letter(c.addr - 1), v, dx, -dy)
                 else -> (v + step) and 255
             }
@@ -1126,7 +1125,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             Screen.TABLE -> "TABLE ${Values.number(table)}"
             Screen.GROOVE -> "GROOVE ${Values.number(groove)}"
             Screen.SYNTH -> "SYNTH ${synth}"
-            Screen.WAVE -> "SYNTH ${synth} WAVE ${frame + 1}"
+            Screen.WAVE -> "SYNTH ${Values.number(synth)} WAVE ${Values.small(frame)}"
             Screen.PROJECT -> "PROJECT"
             Screen.PRESETS -> "PRESETS"
             else -> "FILES"
@@ -1192,7 +1191,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             val r = i + if (screen == Screen.SONG) songTop else 0
             val y = i + 2
             if (r % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            "$r".let { p.textAt(0, y * 10, it, if (screen == Screen.SONG && song.rowName(r).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
+            (if (screen == Screen.SONG) Values.number(r) else Values.small(r)).let { p.textAt(0, y * 10, it, if (screen == Screen.SONG && song.rowName(r).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
             val marked = markRow >= 0 && r in minOf(markRow, row)..maxOf(markRow, row)
             gridRow(r).forEachIndexed { cI, c ->
                 val inMark = marked && cI in minOf(markCol, col)..maxOf(markCol, col)
@@ -1273,7 +1272,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             c == null -> ""
             isGrid && (c.kind == Kind.CMD || c.kind == Kind.VALUE) -> {
                 val cmd = song[if (c.kind == Kind.CMD) c.addr else c.addr - 1]
-                if (cmd == 0) "COMMAND" else Cmd.HELP[cmd]
+                if (cmd == 0) "COMMAND" else Values.help(letter(if (c.kind == Kind.CMD) c.addr else c.addr - 1), song[if (c.kind == Kind.CMD) c.addr + 1 else c.addr], Cmd.HELP[cmd])
             }
             screen == Screen.PHRASE && c.kind == Kind.INSTR && song[c.addr] != NONE ->
                 TYPES[song[Song.INSTR + song[c.addr] * 16] and 3] + " " + song.instrName(song[c.addr])
@@ -1313,10 +1312,10 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             }
             Kind.CMD -> Cmd.LETTERS[v.coerceIn(0, Cmd.LETTERS.length - 1)].toString()
             Kind.CHOICE -> c.choices!![v.coerceIn(0, c.max)]
-            Kind.NUM -> "$v"
-            Kind.SIGNED -> Values.signed(v)
-            Kind.VALUE -> if (song[c.addr - 1] == 0) "--" else Values.text(letter(c.addr - 1), v)
-            else -> Values.pair(v)
+            // The tempo is the only setting with a plain number.
+            Kind.NUM -> if (c.max > 255) "$v" else if (c.max > 15) Values.number(v) else Values.small(v)
+            Kind.VALUE -> if (song[c.addr - 1] == 0) "--" else Values.text(v)
+            else -> Values.number(v)
         }
     }
 
@@ -1365,8 +1364,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 "!TAP A PHRASE'S TITLE", "GIVE IT A NAME", "!TAP A SONG ROW NO.", "NAME THE PART THAT", "STARTS THERE", "!PROJ, SORT NUMBERS",
                 "NUMBERS IN SONG ORDER", "EACH CHANNEL STARTS", "AT A NEW HUNDRED. IT", "SOUNDS THE SAME"),
             arrayOf("NUMBERS",
-                "!12", "MOST NUMBERS. A + UP", "OR DOWN: BY TEN", "!3.7", "TWO VALUES IN ONE, 0", "TO 9, THEN A TO F. UP", "CHANGES THE FIRST AND", "RIGHT THE SECOND",
-                "!+2 -5", "HIGHER OR LOWER", "!OFF, END", "A, OFF: STOPS A TABLE", "H, END: SILENCE"),
+                "!00 TO FF", "0 TO 9, THEN A TO F.", "10 IS SIXTEEN. AFTER", "FF COMES 100", "!HOLD A + UP, DOWN", "CHANGES THE FIRST OF",
+                "TWO DIGITS", "!HOLD A + LEFT, RIGHT", "CHANGES THE LAST ONE", "!PROJ, TEMPO", "PLAIN BEATS A MINUTE"),
             arrayOf("COPYING",
                 "!SELECT + B", "START MARKING, THEN", "MOVE. AGAIN: MARK", "COLUMN, THEN ALL", "!B", "COPY THE MARK",
                 "!B + A", "CUT THE MARK", "!SELECT + A", "PASTE", "!SELECT + B, THEN A", "CLONE THE NUMBER",
@@ -1378,7 +1377,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
             arrayOf("WAVE SOUNDS",
                 "!1 PUT A NOTE ON WAV", "PU1, PU2 = SQUARES,", "NOI = NOISE, WAV =", "WAVES OR DRUM KITS",
                 "!2 INST, TYPE WAVE", "SYNTH PICKS ONE OF", "THE SETS OF 16. A", "NOTE RUNS THROUGH",
-                "!3 SYNT", "MAKES THE 16 WAVES,", "FROM 1ST TO 16TH.", "HOLD A TO HEAR IT", "!TRY: CUTOFF 1ST 255", "16TH 32 = \"BWOW\""),
+                "!3 SYNT", "MAKES THE 16 WAVES,", "FROM 1ST TO 16TH.", "HOLD A TO HEAR IT", "!TRY: CUTOFF 1ST FF,", "16TH 20 = \"BWOW\""),
             arrayOf("DRAWING WAVES",
                 "!1 WAVE", "DRAW WITH A FINGER.", "YOU HEAR IT AS YOU", "DRAW", "!2 COPY TO ALL 16", "ONE STEADY SOUND.",
                 "OR TAP THE SMALL", "WAVES AND DRAW EACH", "!3 INST, PLAY", "ONCE, LOOP, PING OR", "HOLD (FIRST ONLY)", "!CAREFUL",

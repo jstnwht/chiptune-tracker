@@ -187,12 +187,12 @@ object GenCmd {
     const val LETTERS = "-ABCDEFGHKLOPRTVWZIJNQUXY"
     val HELP = arrayOf(
         "", "TABLE, OR OFF", "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE, IN TICKS",
-        "VOL X,1-7 DN,9-F UP", "FINETUNE", "GROOVE", "HOP TO ROW, OR END",
+        "VOL X,1-7 DN,9-F UP", "FINETUNE", "GROOVE", "HOP TO ROW, FF: END",
         "KILL AFTER TICKS", "SLIDE TO NOTE, TICKS", "OUTPUT 1=L 2=R 3=LR",
         "PITCH BEND", "RETRIG VOL X RATE Y", "TEMPO, BPM",
         "VIBRATO SPEED,DEPTH", "FM ALGO / NOISE TYPE", "RANDOMIZE LAST CMD",
         "OP X LEVEL Y (F=TOP)", "LFO: X TREM, Y VIB", "LFO SPEED 1-8, 0=OFF", "OP X MULT Y", "BRIGHTNESS, + OR -",
-        "FEEDBACK 0-7", "SAMPLE SPEED TO 15",
+        "FEEDBACK 0-7", "SAMPLE SPEED 0-F",
     )
     fun id(c: Char) = LETTERS.indexOf(c)
 }

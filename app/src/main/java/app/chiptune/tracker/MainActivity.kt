@@ -53,15 +53,17 @@ class MainActivity : Activity(), Host {
         }
         audio = AudioOut(this)
         audio.mono = prefs.getBoolean("mono", false)
-        val song = Song(); val nes = NesSong(); val gen = GenSong()
+        val song = Song(); val nes = NesSong(); val gen = GenSong(); val sid = SidSong()
         fun kept(name: String, open: (ByteArray) -> Boolean) = read(File(filesDir, name))?.let(open) ?: false
         if (!kept("current.chip", song::fromBytes)) Demo.fill(song)
         if (!kept("current-nes.chip", nes::fromBytes)) NesDemo.fill(nes)
         if (!kept("current-genesis.chip", gen::fromBytes)) GenDemo.fill(gen)
+        if (!kept("current-c64.chip", sid::fromBytes)) SidDemo.fill(sid)
         systems = listOf(
             Console("Game Boy", Chip.GAME_BOY, "current.chip", "", Tracker(song, Engine(song, audio.rate), this)),
             Console("NES", Chip.NES, "current-nes.chip", "-nes", NesTracker(nes, NesEngine(nes, audio.rate), this)),
             Console("Sega Genesis", Chip.GENESIS, "current-genesis.chip", "-genesis", GenTracker(gen, GenEngine(gen, audio.rate), this)),
+            Console("Commodore 64", Chip.C64, "current-c64.chip", "-c64", SidTracker(sid, SidEngine(sid, audio.rate), this)),
         )
         for (s in systems) {
             s.deck.theme = prefs.getInt("theme" + s.pref, prefs.getInt("theme", 0)).coerceIn(0, Tracker.THEMES.size - 1)

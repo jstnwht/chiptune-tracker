@@ -202,8 +202,8 @@ class NesTest {
         tap(Btn.A, Btn.UP); assertEquals(49, song[song.cell(0, 0, 0)]); tap(Btn.A, Btn.LEFT); assertEquals(48, song[song.cell(0, 0, 0)])
         repeat(4) { tap(Btn.DOWN) }; tap(Btn.A); quick(Btn.A); assertEquals(NesSong.CUT, song[song.cell(0, 0, 4)]); quick(Btn.A); assertEquals(NesSong.RELEASE, song[song.cell(0, 0, 4)])
         repeat(3) { tap(Btn.RIGHT) }; tap(Btn.A); assertEquals(Fx.id('C'), song[song.cell(0, 0, 4) + 3]); tap(Btn.A, Btn.RIGHT); assertEquals(Fx.id('D'), song[song.cell(0, 0, 4) + 3])
-        tap(Btn.RIGHT); val was = song[song.cell(0, 0, 4) + 4]; tap(Btn.A, Btn.UP); if (was != 0) song[song.cell(0, 0, 4) + 4] = 10; assertEquals(10, song[song.cell(0, 0, 4) + 4])
-        tap(Btn.B, Btn.A); assertEquals(0, song[song.cell(0, 0, 4) + 4]); t.undo(); assertEquals(10, song[song.cell(0, 0, 4) + 4])
+        tap(Btn.RIGHT); val was = song[song.cell(0, 0, 4) + 4]; tap(Btn.A, Btn.UP); if (was != 0) song[song.cell(0, 0, 4) + 4] = 16; assertEquals(16, song[song.cell(0, 0, 4) + 4])
+        tap(Btn.B, Btn.A); assertEquals(0, song[song.cell(0, 0, 4) + 4]); t.undo(); assertEquals(16, song[song.cell(0, 0, 4) + 4])
         // Copy the whole channel to the next one
         repeat(4) { tap(Btn.LEFT) }; tap(Btn.SELECT, Btn.B); t.press(Btn.SELECT); tap(Btn.B); tap(Btn.B); t.release(Btn.SELECT)
         t.releaseAll()
