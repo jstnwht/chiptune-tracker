@@ -31,6 +31,10 @@ interface Host {
     fun showLicenses()
     /** Lets the user change to the tracker of another system. */
     fun pickSystem() {}
+    /** Whether both sides are heard as one. This is only for listening, so no song holds it. */
+    var mono: Boolean
+        get() = false
+        set(_) {}
     /** Opens a song that is for another system, changing to its tracker. */
     fun openElsewhere(b: ByteArray) = false
 }
@@ -361,6 +365,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         listOf(Cell(1, 9, Kind.ACTION, text = "HELP: WAVES", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP); helpPage = WAVE_HELP })),
         listOf(Cell(1, 11, Kind.ACTION, text = "LICENSES", w = 14, help = "A: SHOW", action = { host.showLicenses() })),
         listOf(Cell(1, 13, Kind.ACTION, text = "SYSTEM: GB", w = 14, help = "A: CHANGE", action = { host.pickSystem() })),
+        listOf(Cell(1, 14, Kind.ACTION, text = if (host.mono) "AUDIO: MONO" else "AUDIO: STEREO", w = 14, help = "A: MONO OR STEREO", action = { host.mono = !host.mono })),
     )
 
     private fun fileCells(): List<List<Cell>> {

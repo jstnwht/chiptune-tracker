@@ -12,6 +12,9 @@ Three music trackers for Android in one app, each with its own sound engine and 
 To change between them, open PROJ, move to SYSTEM and press A. Each one keeps its own song open. All use a direction
 pad and two buttons.
 
+To listen with one earphone, open PROJ, move to AUDIO and press A. MONO mixes both sides together, on every system. It
+changes nothing in the song, and WAV files stay stereo.
+
 - 16 built-in drum samples, and waves you can draw with a finger
 - Undo and redo, copy and paste, saved songs, and WAV export
 - Touch controls, upright or sideways, plus keyboards and game controllers

@@ -216,6 +216,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 act(9, "HELP", "A: OPEN") { goTo(Page.HELP) },
                 act(11, "LICENSES", "A: SHOW") { host.showLicenses() },
                 act(13, "SYSTEM: NES", "A: CHANGE") { host.pickSystem() },
+                act(14, if (host.mono) "AUDIO: MONO" else "AUDIO: STEREO", "A: MONO OR STEREO") { host.mono = !host.mono },
             )
         }
         Page.FILES -> listOf(

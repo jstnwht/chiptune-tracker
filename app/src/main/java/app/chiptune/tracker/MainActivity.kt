@@ -53,6 +53,7 @@ class MainActivity : Activity(), Host {
         }
         upgradeSongs()
         audio = AudioOut(this)
+        audio.mono = prefs.getBoolean("mono", false)
         val song = Song(); val nes = NesSong(); val gen = GenSong()
         fun kept(name: String, open: (ByteArray) -> Boolean) = read(File(filesDir, name))?.let(open) ?: false
         if (!kept("current.chip", song::fromBytes)) Demo.fill(song)
@@ -126,6 +127,10 @@ class MainActivity : Activity(), Host {
             d.dismiss(); changeTo(systems[i])
         }.setNegativeButton("Cancel", null).show()
     }
+
+    override var mono: Boolean
+        get() = audio.mono
+        set(on) { audio.mono = on; prefs.edit().putBoolean("mono", on).apply() }
 
     override fun openElsewhere(b: ByteArray): Boolean {
         val s = systems.firstOrNull { it.id == Chip.systemOf(b) && it !== now } ?: return false

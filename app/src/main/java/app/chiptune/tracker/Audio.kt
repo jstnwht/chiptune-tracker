@@ -18,6 +18,8 @@ class AudioOut(context: Context) {
     private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val rate = manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.takeIf { it in 22050..96000 } ?: 48000
     @Volatile lateinit var engine: Sound
+    /** Both sides as one, for listening with a single earphone. Audio files stay stereo. */
+    @Volatile var mono = false
     @Volatile private var running = false
     private var worker: Thread? = null
 
@@ -46,13 +48,35 @@ class AudioOut(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) b.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         val track = try { b.build() } catch (e: Exception) { running = false; return }
         val buf = ShortArray(block * 2)
+        val mixer = MonoMix(); mixer.set(mono)
         track.play()
         while (running) {
             engine.render(buf, block)
+            mixer.mix(buf, block, mono)
             if (track.write(buf, 0, buf.size) < 0) break
         }
         running = false
         track.stop(); track.release()
+    }
+}
+
+/** Plays the average of left and right on both sides. That can't clip, and what was in the middle stays as loud. */
+class MonoMix {
+    private var amount = 0f
+    fun set(mono: Boolean) { amount = if (mono) 1f else 0f }
+
+    /** Fades between the two over one block, so that a change doesn't click. */
+    fun mix(b: ShortArray, frames: Int, mono: Boolean) {
+        val goal = if (mono) 1f else 0f
+        if (goal == 0f && amount == 0f) return
+        val step = (goal - amount) / frames
+        for (i in 0 until frames) {
+            amount += step
+            val l = b[i * 2].toInt(); val r = b[i * 2 + 1].toInt()
+            val half = (l - r) * .5f * amount
+            b[i * 2] = Math.round(l - half).toShort(); b[i * 2 + 1] = Math.round(r + half).toShort()
+        }
+        amount = goal
     }
 }
 

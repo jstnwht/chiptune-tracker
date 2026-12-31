@@ -313,6 +313,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         listOf(Cell(1, 10, Kind.ACTION, text = "HELP: FM", w = 14, help = "A: OPEN", action = { goTo(Page.HELP); helpPage = FM_HELP })),
         listOf(Cell(1, 12, Kind.ACTION, text = "LICENSES", w = 14, help = "A: SHOW", action = { host.showLicenses() })),
         listOf(Cell(1, 14, Kind.ACTION, text = "SYSTEM: GENESIS", w = 15, help = "A: CHANGE", action = { host.pickSystem() })),
+        listOf(Cell(1, 15, Kind.ACTION, text = if (host.mono) "AUDIO: MONO" else "AUDIO: STEREO", w = 15, help = "A: MONO OR STEREO", action = { host.mono = !host.mono })),
     )
 
     private fun fileCells(): List<List<Cell>> {

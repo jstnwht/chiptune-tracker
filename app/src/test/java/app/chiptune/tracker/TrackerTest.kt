@@ -22,6 +22,7 @@ class FakeHost : Host {
     override fun importSong() {}
     override fun themeChanged() {}
     override fun showLicenses() {}
+    override var mono = false
 }
 
 class TrackerTest {
@@ -122,5 +123,27 @@ class TrackerTest {
                 engine.playSong(0)
             }
         }
+    }
+
+    @Test fun oneButtonChangesBetweenMonoAndStereo() {
+        val nes = NesSong(); val gen = GenSong()
+        val n = NesTracker(nes, NesEngine(nes, 48000), host).also { it.goTo(NesTracker.Page.PROJECT) }
+        val g = GenTracker(gen, GenEngine(gen, 48000), host).also { it.goTo(GenTracker.Page.PROJECT) }
+        t.goTo(Screen.PROJECT)
+        for ((d, row) in listOf(t to 14, n to 14, g to 15)) {
+            val before = d.songBytes()
+            repeat(3) { val was = host.mono; d.tap(20, row * Pixels.CH + 4); d.press(Btn.A); d.releaseAll(); if (host.mono == was) d.press(Btn.A).also { d.releaseAll() }; assertNotEquals(was, host.mono) }
+            assertArrayEquals(before, d.songBytes())
+        }
+    }
+
+    @Test fun monoIsTheAverageOfBothSides() {
+        val m = MonoMix(); val loud = ShortArray(400) { if (it % 2 == 0) 32767 else -32768 }
+        val a = loud.copyOf(); m.mix(a, 200, false); assertArrayEquals(loud, a)
+        m.mix(a, 200, true) // fades over
+        for (i in 1 until 200) assertTrue(kotlin.math.abs(a[i * 2] - a[i * 2 - 2]) < 200)
+        val b = ShortArray(400) { if (it % 2 == 0) 32767 else 32767 }; m.mix(b, 200, true); assertTrue(b.all { it.toInt() == 32767 })
+        val c = ShortArray(400) { if (it % 2 == 0) 20000 else 0 }; m.mix(c, 200, true); assertTrue(c.all { it.toInt() == 10000 })
+        m.mix(c, 200, false); val d = loud.copyOf(); m.mix(d, 200, false); assertArrayEquals(loud, d)
     }
 }
