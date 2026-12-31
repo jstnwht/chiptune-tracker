@@ -114,7 +114,7 @@ class NesSong {
         const val MAX_FRAMES = 128
         const val INSTRUMENTS = 64
 
-        /** Bytes of a pattern row: note, instrument, volume, and two effects with their values. */
+        /** Bytes of a pattern row: note, instrument, volume, and two commands with their values. */
         const val CELL = 7
         const val C_INSTR = 1
         const val C_VOL = 2
@@ -160,9 +160,9 @@ class NesSong {
 
         /** What a note is called on a channel: noise has 16 pitches, and samples have names. */
         fun noteName(ch: Int, n: Int) = when {
-            n == 0 -> "..."
-            n == CUT -> "---"
-            n == RELEASE -> "==="
+            n == 0 -> "---"
+            n == CUT -> "CUT"
+            n == RELEASE -> "REL"
             ch == NOI -> "0123456789ABCDEF"[(n - 1) and 15] + "-#"
             ch == DMC -> Kit.NAMES[(n - 1) and 15]
             else -> NAMES[(n - 1) % 12] + (n - 1) / 12
@@ -182,16 +182,18 @@ class NesSong {
     }
 }
 
-/** The effects of the NES tracker. A pattern row holds the place of the letter in [LETTERS]. */
+/**
+ * The commands of the NES tracker. A pattern row holds the place of the letter in [LETTERS]. The first [SHARED] ones do what
+ * they do in the Game Boy tracker, and the rest are the NES's own.
+ */
 object Fx {
-    const val LETTERS = "-012347ABCDFGPQRSVWX"
-    val HELP = arrayOf("EFFECT",
-        "0XY ARPEGGIO: +X, +Y SEMITONES", "1XX SLIDE UP, XX A TICK", "2XX SLIDE DOWN, XX A TICK",
-        "3XX GLIDE TO EACH NEW NOTE", "4XY VIBRATO: X SPEED, Y DEPTH", "7XY TREMOLO: X SPEED, Y DEPTH",
-        "AXY VOLUME: X UP, Y DOWN", "BXX JUMP TO FRAME XX", "CXX STOP THE SONG",
-        "DXX NEXT FRAME, FROM ROW XX", "FXX SPEED TO 1F, TEMPO FROM 20", "GXX WAIT XX TICKS",
-        "PXX FINE PITCH, 80 IS NORMAL", "QXY SLIDE UP Y NOTES, SPEED X", "RXY SLIDE DOWN Y NOTES, SPEED X",
-        "SXX CUT AFTER XX TICKS", "VXX PULSE WIDTH OR NOISE TYPE", "WXX SAMPLE SPEED, 0F FASTEST",
-        "XXX REPEAT SAMPLE EACH XX TICKS")
+    const val LETTERS = "-BCDEFHKLPRSTVWZ1237IJNY"
+    const val SHARED = 15
+    val HELP = arrayOf("COMMAND",
+        "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE XX TICKS", "ENVELOPE X, FADE Y", "FINE PITCH 01+ FF-",
+        "HOP TO ROW  FF=STOP", "KILL AFTER XX TICKS", "SLIDE TO NOTE, TIME", "PITCH BEND 01+ FF-", "RETRIG VOL X RATE Y",
+        "SWEEP, ONLY PU1 PU2", "TEMPO (HEX BPM)", "VIBRATO SPEED,DEPTH", "DUTY / NOISE TYPE", "RANDOMIZE LAST CMD",
+        "UP Y NOTES, SPEED X", "DOWN Y NOTES, SPD X", "GLIDE TO ALL, 00=END", "TREMOLO, 00=END", "FADE +X -Y, 00=END",
+        "JUMP TO FRAME XX", "TICKS IN EACH ROW", "SAMPLE SPEED, 0F TOP")
     fun id(c: Char) = LETTERS.indexOf(c)
 }

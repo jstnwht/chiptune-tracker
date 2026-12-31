@@ -62,8 +62,7 @@ class MainActivity : Activity(), Host {
             Console("NES", Chip.NES, "current-nes.chip", "-nes", NesTracker(nes, NesEngine(nes, audio.rate), this)),
         )
         for (s in systems) {
-            val themes = if (s.id == Chip.NES) NesTracker.THEMES else Tracker.THEMES
-            s.deck.theme = prefs.getInt("theme" + s.pref, 0).coerceIn(0, themes.size - 1)
+            s.deck.theme = prefs.getInt("theme" + s.pref, prefs.getInt("theme", 0)).coerceIn(0, Tracker.THEMES.size - 1)
             s.deck.currentFile = prefs.getString("file" + s.pref, "")!!
         }
         now = systems.firstOrNull { it.id == prefs.getInt("system", Chip.GAME_BOY) } ?: systems[0]

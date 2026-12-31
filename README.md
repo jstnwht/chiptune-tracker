@@ -21,8 +21,9 @@ pad and two buttons.
 
 ## The NES tracker
 
-The PATT screen shows every channel side by side, with the one under the cursor opened up. A row has a note, an
-instrument, a volume and two effects. START loops the frame on the screen, and SELECT + START plays the song from there.
+It looks and works like the Game Boy tracker. SONG lists the frames of the song, with the pattern that each channel plays.
+Go right, or drag sideways, for the channels after the fourth. PATT shows the notes of one channel. A row has a note, an
+instrument, a volume and two commands. START loops the frame on the screen, and SELECT + START plays the song from there.
 
 | Channel | Sound |
 | --- | --- |
@@ -33,31 +34,48 @@ instrument, a volume and two effects. START loops the frame on the screen, and S
 | VP1, VP2 | With VRC6: square waves in eight widths |
 | SAW | With VRC6: a sawtooth |
 
-**VRC6.** PROJ, VRC6 CHIP adds the three extra channels. Only some Japanese cartridges had that chip, so it is off at
+**VRC6.** PROJ, VRC6 adds the three extra channels. Only some Japanese cartridges had that chip, so it is off at
 first. Turning it off hides and silences the channels but keeps their notes, in the saved file too. "Lantern Run", the
 NES demo song, has parts for it.
 
 | Tab | Screen |
 | --- | --- |
-| PATT | The notes. Press A twice for a note cut, three times for a release. Tap a channel's name to mute it |
-| ORDR | The frames of the song, and which pattern each channel plays in them |
-| INST | Draw how volume, arpeggio, pitch and pulse width change while a note plays, 60 steps a second |
-| SNDS | Ready-made instruments, and your own |
-| PROJ | System, title, speed, tempo, pattern length, VRC6 and colors |
+| SONG | The frames of the song, and which pattern each channel plays in them. Press A twice for a new pattern |
+| FRAM | One frame, with buttons to add, repeat, copy and remove frames |
+| PATT | The notes. Press A twice for a note cut, three times for a release |
+| INST | An instrument: how volume, arpeggio, pitch and pulse width change while a note plays, and SAVE and LOAD for presets |
+| DRAW | Draw those changes with a finger, 60 steps a second |
+| PROJ | System, tempo, speed, pattern length, VRC6 and colors |
 | FILE | Save, load, new song, WAV export, and song files in and out |
 | MIXR | Mute channels or hear one alone |
-| HELP | Controls and effects |
+| SNDS | Ready-made instruments, and your own |
+| HELP | Controls and commands |
 
-| Effect | What it does | Effect | What it does |
-| --- | --- | --- | --- |
-| 0xy | Arpeggio, +x and +y semitones | Fxx | Speed up to 1F, tempo from 20 |
-| 1xx, 2xx | Slide up or down | Gxx | Wait xx ticks |
-| 3xx | Glide to each new note | Pxx | Fine pitch, 80 is normal |
-| 4xy | Vibrato, speed and depth | Qxy, Rxy | Slide y semitones up or down, speed x |
-| 7xy | Tremolo, speed and depth | Sxx | Cut after xx ticks |
-| Axy | Volume up x or down y | Vxx | Pulse width or noise type |
-| Bxx, Dxx | Jump to frame xx, or to row xx of the next | Wxx | Sample speed, 0F is the fastest |
-| Cxx | Stop the song | Xxx | Repeat the sample every xx ticks |
+Commands that both systems have use the same letters. B, C, D, E, F, H, K, L, P, R, S, T, V, W and Z do what the
+[list below](#commands) says, with these differences:
+
+| | On the NES |
+| --- | --- |
+| E | Works on every channel with a volume. Y 1-7 fades out and 9-F fades in |
+| H | Goes to that row of the next frame, up to 3F, after the row it is on. FF stops the song |
+| R | On samples, both digits are the ticks between hits |
+| S | The sweep of the NES's own two pulses. Y 1-7 goes down and 9-F up |
+| T | Tempo. 96 (150) is normal |
+| W | Pulse width 0-3, or 0-7 on the VRC6. On noise, 1 is metallic |
+
+These are only on the NES:
+
+| | Command | Value |
+| --- | --- | --- |
+| 1, 2 | Up, down | Slides Y semitones up or down at speed X |
+| 3 | Glide | Glides to every new note at this speed, until 00 |
+| 7 | Tremolo | X speed, Y depth, until 00 |
+| I | Fade | Volume up by X or down by Y, until 00 |
+| J | Jump | Goes on with this frame |
+| N | Speed | Ticks in each row |
+| Y | Sample speed | 0F is the fastest |
+
+The Game Boy's A, G, M and O have no NES version: there are no tables or grooves, and the NES sound is mono.
 
 Everything from here on is about the Game Boy tracker. The buttons do the same in both.
 
@@ -219,10 +237,10 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   structure, limits and features.
 - [Little Sound Dj effects commands](https://battleofthebits.com/lyceum/View/Little%20Sound%20Dj%20Effects%20Commands)
   on Battle of the Bits was the reference for what each command does.
-- [FamiTracker](https://github.com/HertzDevil/famitracker-all) by Jonathan Liss is the inspiration for the NES screens and
-  instruments. Its source and the
+- [FamiTracker](https://github.com/HertzDevil/famitracker-all) by Jonathan Liss is the inspiration for the NES song structure
+  and instruments. Its source and the
   [Dn-FamiTracker effect list](https://dn-programming-core-management.github.io/Dn-help/hlp/effect_list.htm) were the
-  references for what the effects do. The 16 vibrato depths come from it, and the rest is this app's own code. The app
+  references for what the NES commands do. The 16 vibrato depths come from it, and the rest is this app's own code. The app
   can't open FamiTracker files.
 - The [NESdev Wiki](https://www.nesdev.org/wiki/VRC6_audio) and its
   [APU reference](https://www.nesdev.org/apu_ref.txt) were the references for the NES and VRC6 sound chips.

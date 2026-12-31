@@ -44,6 +44,8 @@ interface Deck {
     /** Height of one row of a list, as a finger drags it. */
     val rowHeight: Int
     fun scrollBy(rows: Int)
+    /** The same to the side, in columns of [COLUMN] pixels. */
+    fun scrollSide(cols: Int) {}
     fun inWave(x: Int, y: Int): Boolean
     fun drawWave(x: Int, y: Int, start: Boolean)
     fun endWave()
@@ -58,4 +60,6 @@ interface Deck {
     /** Takes a copy of the song as it is now. Calling the result writes it as audio, on any thread. */
     fun wavMaker(): (File) -> Unit
     fun say(s: String)
+
+    companion object { const val COLUMN = 24 }
 }

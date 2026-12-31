@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 
 /**
  * Sequencer and sound chips of the NES: two pulses, triangle, noise and delta samples, and the two pulses and sawtooth of
@@ -28,11 +29,12 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
     @Volatile var tempo = 150; private set
     private var toTick = 0.0
     private var wait = 0            // how far away the next row is, in 1/150 ticks at tempo 1
-    private var jump = -1           // the frame that B or D asked for
+    private var jump = -1           // the frame that J or H asked for
     private var jumpRow = 0
     private var halting = false
     private var stopAtEnd = false
     private val been = BooleanArray(256)
+    private val rnd = Random(7)
 
     fun post(e: () -> Unit) { events.add(e) }
 
@@ -91,10 +93,10 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             for (k in 0..1) {
                 val v = song[a + NesSong.C_FX + k * 2 + 1]
                 when (Fx.LETTERS[song[a + NesSong.C_FX + k * 2]]) {
-                    'B' -> { jump = v; jumpRow = 0 }
-                    'C' -> halting = true
-                    'D' -> { jump = frame + 1; jumpRow = v }
-                    'F' -> if (v in 1..31) speed = v else if (v >= 32) tempo = v
+                    'H' -> if (v == 0xFF) halting = true else { jump = frame + 1; jumpRow = v }
+                    'J' -> { jump = v; jumpRow = 0 }
+                    'N' -> speed = v.coerceIn(1, 31)
+                    'T' -> tempo = v.coerceAtLeast(32)
                 }
             }
             voices[ch].row(a)
@@ -154,16 +156,22 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         private val now = IntArray(NesSong.MACROS)
         private var macroBend = 0
 
-        // Effects that go on until they are changed
-        private var arp = 0; private var arpStep = 0
-        private var slide = 0; private var glide = 0
-        private var glideRate = 0           // of the glide under way
-        private var vib = 0; private var vibPhase = 0
+        // Commands that go on until they are changed
+        private var glide = 0
         private var trem = 0; private var tremPhase = 0
         private var volSlide = 0
+        // Commands for one note, as in the Game Boy tracker
+        private var chord = 0; private var chordStep = 0
+        private var slide = 0
+        private var vib = 0; private var vibPhase = 0
         private var fine = 0
-        private var width = 0               // the pulse width where an instrument has none of its own
-        private var sampleRate = 15; private var repeat = 0; private var repeatCount = 0
+        private var width = -1              // the pulse width that takes the place of the instrument's
+        private var env = -1; private var fade = 0; private var fadeCount = 0 // in eighths, or -1 to use the volume column
+        private var sweep = 0; private var sweepCount = 0
+        private var repeat = 0; private var repeatCount = 0; private var repeatVol = 0
+        private var sampleRate = 15
+        private var glideRate = 0.0         // of the glide under way
+        private var lastCmd = 0; private var lastVal = 0
         private var cutIn = -1
         private var delayed = -1; private var delay = 0
 
@@ -172,7 +180,8 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         private var pos = 0.0
         private var lfsr = 1
         private var bits: BooleanArray? = null
-        private var delta = 64
+        private var delta = 0               // rests at 0, since a high level here makes the triangle and noise quieter
+        private var ready = false           // whether it has reached the middle, where samples start
         private var hold = 0
 
         /** How loud it is, 0 to 1, and the note that sounds. For the screen. */
@@ -181,13 +190,19 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
 
         fun reset() {
             on = false; held = false; vol = 15 * 8; bend = 0.0; glideFrom = 0.0
-            arp = 0; slide = 0; glide = 0; vib = 0; vibPhase = 0; trem = 0; tremPhase = 0; volSlide = 0; fine = 0; width = 0
-            sampleRate = 15; repeat = 0; cutIn = -1; delayed = -1; bits = null; level = 0; loud = 0f; shown = 0
+            glide = 0; trem = 0; tremPhase = 0; volSlide = 0; lastCmd = 0
+            freshNote()
+            delayed = -1; bits = null; delta = 0; level = 0; loud = 0f; shown = 0
+        }
+
+        private fun freshNote() {
+            chord = 0; chordStep = 0; slide = 0; vib = 0; vibPhase = 0; fine = 0; width = -1; env = -1; fade = 0
+            sweep = 0; repeat = 0; sampleRate = 15; cutIn = -1
         }
 
         fun row(a: Int) {
             if (delayed >= 0) { val d = delayed; delayed = -1; play(d) } // a wait that is longer than its row
-            for (k in 0..1) if (song[a + NesSong.C_FX + k * 2] == Fx.id('G')) {
+            for (k in 0..1) if (song[a + NesSong.C_FX + k * 2] == Fx.id('D')) {
                 delay = song[a + NesSong.C_FX + k * 2 + 1]
                 if (delay > 0) { delayed = a; return }
             }
@@ -195,46 +210,61 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         }
 
         private fun play(a: Int) {
-            repeat = 0
             val n = song[a]; val i = song[a + NesSong.C_INSTR]; val v = song[a + NesSong.C_VOL]
-            var toNote = 0; var by = 0
-            if (n != 0) cutIn = -1 // a cut that was meant for the note before
-            if (n in 1..NesSong.NOTES) sampleRate = 15
+            var ticks = 0
             for (k in 0..1) {
                 val x = song[a + NesSong.C_FX + k * 2 + 1]
                 when (Fx.LETTERS[song[a + NesSong.C_FX + k * 2]]) {
-                    '0' -> { arp = x; arpStep = 0 }
-                    '1' -> { slide = x; glide = 0 }
-                    '2' -> { slide = -x; glide = 0 }
-                    '3' -> { glide = x; slide = 0 }
-                    '4' -> { vib = x; if (x == 0) vibPhase = 0 }
-                    '7' -> { trem = x; if (x == 0) tremPhase = 0 }
-                    'A' -> volSlide = (x shr 4) - (x and 15)
-                    'P' -> fine = x - 0x80
-                    'Q' -> { toNote = x and 15; by = (x shr 4) * 2 + 1 }
-                    'R' -> { toNote = -(x and 15); by = (x shr 4) * 2 + 1 }
-                    'S' -> cutIn = x
-                    'V' -> { width = x and 7; now[NesSong.DUTY] = width }
-                    'W' -> sampleRate = x and 15
-                    'X' -> { repeat = x; repeatCount = x }
+                    'B' -> if (rnd.nextInt(16) >= (x shr 4) + x / 0xF0) return
+                    'L' -> ticks = x.coerceAtLeast(1)
+                    '3' -> glide = x
                 }
             }
             if (i != NesSong.NONE) instr = i
-            if (v != NesSong.NONE) vol = v * 8
+            if (v != NesSong.NONE) { vol = v * 8; env = -1 }
             when (n) {
                 0 -> {}
                 NesSong.CUT -> { on = false; bits = null }
                 NesSong.RELEASE -> letGo()
-                else -> if (glide > 0 && on && ch != NesSong.NOI && ch != NesSong.DMC) {
-                    glideTo(n, glide)
+                else -> if ((ticks > 0 || glide > 0) && on && ch != NesSong.NOI && ch != NesSong.DMC) {
+                    cutIn = -1; slide = 0; sweep = 0
+                    val way = abs(periodOf(note) + bend + glideFrom - periodOf(n))
+                    glideTo(n, if (ticks > 0) way / ticks else glide.toDouble())
                     // Without an instrument number, the sound goes on through the glide. With one, it starts again.
                     if (i != NesSong.NONE) startMacros()
                 } else start(n, instr, vol / 8)
             }
-            if (toNote != 0 && on) glideTo((note + toNote).coerceIn(1, NesSong.NOTES), by)
+            for (k in 0..1) command(Fx.LETTERS[song[a + NesSong.C_FX + k * 2]], song[a + NesSong.C_FX + k * 2 + 1])
         }
 
-        private fun glideTo(n: Int, rate: Int) {
+        private fun command(c: Char, v: Int) {
+            val x = v shr 4; val y = v and 15
+            when (c) {
+                'C' -> { chord = v; chordStep = 0 }
+                'E' -> { env = x * 8; fade = y; fadeCount = 0 }
+                'F' -> fine = v.toByte().toInt()
+                'K' -> cutIn = v
+                'P' -> slide = v.toByte().toInt()
+                // A sample has no volume, so there both digits are the time.
+                'R' -> { repeat = if (ch == NesSong.DMC) v else y; repeatCount = repeat; repeatVol = if (x < 8) x else x - 16 }
+                'S' -> { sweep = if (ch <= NesSong.PU2) v else 0; sweepCount = 0 }
+                'V' -> { vib = v; if (v == 0) vibPhase = 0 }
+                'W' -> width = v and 7
+                '1' -> if (on) glideTo((note + y).coerceAtMost(NesSong.NOTES), x * 2.0 + 1)
+                '2' -> if (on) glideTo((note - y).coerceAtLeast(1), x * 2.0 + 1)
+                '7' -> { trem = v; if (v == 0) tremPhase = 0 }
+                'I' -> volSlide = x - y
+                'Y' -> sampleRate = y
+                'Z' -> if (lastCmd != 0) {
+                    val was = lastVal
+                    command(Fx.LETTERS[lastCmd], (((was shr 4) + rnd.nextInt(x + 1)) and 15 shl 4) or ((was + rnd.nextInt(y + 1)) and 15))
+                    lastVal = was
+                }
+            }
+            if (c in "CEFKPRSVW127IY") { lastCmd = Fx.id(c); lastVal = v }
+        }
+
+        private fun glideTo(n: Int, rate: Double) {
             glideRate = rate
             glideFrom += periodOf(note) + bend - periodOf(n); bend = 0.0; note = n
         }
@@ -242,13 +272,14 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         fun start(n: Int, i: Int, volume: Int) {
             note = n; instr = i; vol = volume * 8
             on = true; bend = 0.0; glideFrom = 0.0
-            if (ch == NesSong.DMC) { bits = Delta.samples[(n - 1) and 15]; pos = 0.0; delta = 64 }
+            freshNote()
+            if (ch == NesSong.DMC) { bits = Delta.samples[(n - 1) and 15]; pos = 0.0; ready = false }
             startMacros()
         }
 
         private fun startMacros() {
             held = true; at.fill(0); macroBend = 0
-            now[NesSong.VOLUME] = 15; now[NesSong.ARP] = 0; now[NesSong.PITCH] = 0; now[NesSong.DUTY] = width
+            now[NesSong.VOLUME] = 15; now[NesSong.ARP] = 0; now[NesSong.PITCH] = 0; now[NesSong.DUTY] = 0
         }
 
         /** Goes on to what an instrument has after its release point. A sound without one stops. */
@@ -290,32 +321,49 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             if (delayed >= 0 && --delay < 0) { val d = delayed; delayed = -1; play(d) }
             if (cutIn >= 0 && --cutIn < 0) { on = false; bits = null }
             if (ch == NesSong.DMC) {
-                if (repeat > 0 && on && --repeatCount < 0) { repeatCount = repeat - 1; bits = Delta.samples[(note - 1) and 15]; pos = 0.0 }
+                if (repeat > 0 && on && --repeatCount < 0) { repeatCount = repeat - 1; bits = Delta.samples[(note - 1) and 15]; pos = 0.0; ready = false }
                 period = DMC_RATES[sampleRate]
+                if (bits == null) delta = (delta - 4).coerceAtLeast(0)
                 loud = if (bits != null) .8f else 0f; shown = if (bits != null) note else 0
                 return
             }
             if (!on) { level = 0; loud = 0f; shown = 0; return }
 
+            if (repeat > 0 && --repeatCount < 0) {
+                repeatCount = repeat - 1
+                startMacros()
+                if (repeatVol != 0) env = ((if (env >= 0) env else vol) + repeatVol * 8).coerceIn(0, 15 * 8)
+            }
             step(NesSong.VOLUME); step(NesSong.ARP); step(NesSong.DUTY)
             if (step(NesSong.PITCH)) macroBend += now[NesSong.PITCH]
             vol = (vol + volSlide).coerceIn(0, 15 * 8)
 
+            // Y of the envelope is the time of one step of volume, in 64ths of a second.
+            if (env >= 0 && fade and 7 != 0) {
+                fadeCount += 64
+                while (fadeCount >= (fade and 7) * 60) { fadeCount -= (fade and 7) * 60; env = (env + if (fade > 7) 8 else -8).coerceIn(0, 15 * 8) }
+            }
+            // The sweep of the NES's own pulses: each step changes the period by a part of itself.
+            if (sweep and 7 != 0) {
+                sweepCount += 2
+                val pace = sweep shr 4
+                while (pace > 0 && sweepCount >= pace) { sweepCount -= pace; bend += (if (sweep and 8 != 0) -period else period) shr (sweep and 7) }
+            }
             bend -= slide
             if (glideFrom != 0.0) glideFrom = if (glideFrom > 0) (glideFrom - glideRate).coerceAtLeast(0.0) else (glideFrom + glideRate).coerceAtMost(0.0)
 
             val fixed = song[song.macro(instr, NesSong.ARP)] > 0 && song[song.macro(instr, NesSong.ARP) + NesSong.M_FIXED] != 0
             var n = if (fixed) now[NesSong.ARP] + 49 else note + now[NesSong.ARP]
-            if (arp != 0) { n += when (arpStep) { 1 -> arp shr 4; 2 -> arp and 15; else -> 0 }; arpStep = if (arpStep == 1 && arp and 15 == 0) 0 else (arpStep + 1) % 3 }
+            if (chord != 0) { n += when (chordStep) { 1 -> chord shr 4; 2 -> chord and 15; else -> 0 }; chordStep = if (chordStep == 1 && chord and 15 == 0) 0 else (chordStep + 1) % 3 }
 
             // Volume: the row's times the instrument's, and never nothing unless one of them is.
-            val e = now[NesSong.VOLUME].coerceIn(0, 15); val r = vol / 8
-            var v = if (e == 0 || vol == 0) 0 else (e * r / 15).coerceAtLeast(1)
+            val e = now[NesSong.VOLUME].coerceIn(0, 15); val r = (if (env >= 0) env else vol) / 8
+            var v = if (e == 0 || r == 0 && (env >= 0 || vol == 0)) 0 else (e * r / 15).coerceAtLeast(1)
             if (trem != 0 && v > 0) {
                 tremPhase = (tremPhase + (trem shr 4)) and 63
                 v = (v - (sin(tremPhase * PI / 64) * DEPTH[trem and 15] / 2).toInt()).coerceAtLeast(1)
             }
-            duty = now[NesSong.DUTY] and 7
+            duty = if (width >= 0) width else now[NesSong.DUTY] and 7
 
             if (ch == NesSong.NOI) {
                 val pitch = if (fixed) now[NesSong.ARP] and 15 else (n - 1 - (bend - macroBend).roundToInt()) and 15
@@ -329,6 +377,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
                 }
                 // The NES has 11 bits for the pitch, the VRC6 has 12.
                 val top = if (ch >= NesSong.VP1) 4095 else 2047
+                if (sweep != 0 && p > top) v = 0 // a sweep that goes too low ends in silence
                 period = p.roundToInt().coerceIn(0, top)
                 shown = nearest(period)
                 if (ch < NesSong.TRI && period < 8) v = 0 // too high for the chip
@@ -402,6 +451,12 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         private fun samples(clocks: Double): Double {
             val b = bits
             if (b != null) {
+                if (!ready) { // a millisecond or two
+                    pos += clocks / period
+                    while (pos >= 1 && delta != 64) { pos--; delta += if (delta < 64) 1 else -1 }
+                    if (delta == 64) { ready = true; pos = 0.0 }
+                    return heard(delta.toDouble())
+                }
                 val was = pos.toInt()
                 pos += clocks / period
                 for (i in was until pos.toInt()) {
@@ -418,7 +473,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         private const val TAPS = 15
         private const val GAIN = 1.25
         private const val VRC6_STEP = 0.00996
-        /** How far vibrato bends, in steps of the period. These are FamiTracker's values, so that 4xy sounds the same. */
+        /** How far vibrato bends, in steps of the period. These are FamiTracker's values, so that vibrato sounds the same. */
         private val DEPTH = doubleArrayOf(1.0, 1.5, 2.5, 4.0, 5.0, 7.0, 10.0, 12.0, 14.0, 17.0, 22.0, 30.0, 44.0, 64.0, 96.0, 128.0)
         private val DUTY = intArrayOf(0b00000010, 0b00000110, 0b00011110, 0b11111001)
         private val NOISE_PERIODS = intArrayOf(4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068)

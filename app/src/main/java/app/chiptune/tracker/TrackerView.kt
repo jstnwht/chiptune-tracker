@@ -47,7 +47,7 @@ class TrackerView(context: Context, deck: Deck, private val playing: () -> Boole
     private class Finger(var role: Role) {
         var dir: Btn? = null
         val buttons = ArrayList<Btn>()
-        var x0 = 0f; var y0 = 0f; var moved = false; var used = false; var rows = 0
+        var x0 = 0f; var y0 = 0f; var moved = false; var used = false; var rows = 0; var cols = 0; var side = false
         var long: Runnable? = null
     }
     private val fingers = HashMap<Int, Finger>()
@@ -291,8 +291,11 @@ class TrackerView(context: Context, deck: Deck, private val playing: () -> Boole
             Role.WAVE -> tracker.drawWave(lx(x), ly(y), false)
             Role.LCD -> {
                 val row = lcd.height() * tracker.rowHeight / tracker.picH
-                if (!f.moved && abs(y - f.y0) + abs(x - f.x0) > row * 0.8f) { f.moved = true; f.long?.let(handler::removeCallbacks) }
-                if (f.moved && tracker.canScroll) {
+                if (!f.moved && abs(y - f.y0) + abs(x - f.x0) > row * 0.8f) { f.moved = true; f.side = abs(x - f.x0) > abs(y - f.y0); f.long?.let(handler::removeCallbacks) }
+                if (f.moved && f.side) {
+                    val n = ((f.x0 - x) / (lcd.width() * Deck.COLUMN / tracker.picW)).toInt()
+                    if (n != f.cols) { tracker.scrollSide(n - f.cols); f.cols = n }
+                } else if (f.moved && tracker.canScroll) {
                     val n = ((f.y0 - y) / row).toInt()
                     if (n != f.rows) { tracker.scrollBy(n - f.rows); f.rows = n }
                 }
