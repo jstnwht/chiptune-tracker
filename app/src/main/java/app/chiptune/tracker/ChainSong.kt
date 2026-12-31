@@ -145,6 +145,14 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
 
     fun chainUses(chain: Int): Int { var n = 0; each(SONG, size) { _, c -> if (c == chain) n++ }; return n }
 
+    /** The step of a chain before or after the one where a phrase stands, or -1 if there is none. The phrase stands at [at] if it can. */
+    fun stepBeside(chain: Int, at: Int, phrase: Int, by: Int): Int {
+        val steps = steps(chain)
+        val here = if (steps.getOrNull(at) == phrase) at else steps.indexOf(phrase)
+        val r = here + by
+        return if (here >= 0 && r in steps.indices) r else -1
+    }
+
     /** The phrases of a chain, up to its first empty step. */
     fun steps(chain: Int): List<Int> = (0..15).map { this[CHAIN + (chain * 16 + it) * 2] }.takeWhile { it != NONE }
 

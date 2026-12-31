@@ -719,6 +719,12 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     private fun move(dx: Int, dy: Int) {
         if (screen == Screen.HELP) { helpPage = (helpPage + dx + dy).mod(HELP.size); return }
+        if (screen == Screen.PHRASE && markRow < 0 && row + dy !in 0..15) {
+            // The phrases of a chain follow each other without a seam. At its ends the cursor stays where it is.
+            val r = song.stepBeside(chain, curRow[Screen.CHAIN.ordinal], phrase, dy)
+            if (r >= 0) { phraseOfChain(r); row = if (dy > 0) 0 else 15 }
+            return
+        }
         val n = rowCount
         row = if (screen == Screen.SONG) (row + dy).coerceIn(0, ChainSong.MANY - 1) else (row + dy).mod(n)
         val w = rowCells(row).size

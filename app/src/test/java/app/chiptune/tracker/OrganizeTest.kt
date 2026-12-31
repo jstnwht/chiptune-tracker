@@ -46,6 +46,29 @@ class OrganizeTest {
         val heard = out(); n.sortNumbers(); assertEquals(heard, out())
     }
 
+    /** Down past the last row goes on in the next phrase of the chain, on every system. */
+    @Test fun phrasesFollowEachOther() {
+        fun check(s: ChainSong, t: Deck, chains: Int, songs: Int, phraseScreen: () -> Unit) {
+            fun <T> get(n: String): T { val f = t.javaClass.getDeclaredField(n); f.isAccessible = true; @Suppress("UNCHECKED_CAST") return f.get(t) as T }
+            fun row() = get<IntArray>("curRow")[t.javaClass.getDeclaredField("screen").let { it.isAccessible = true; (it.get(t) as Enum<*>).ordinal }]
+            fun go(b: Btn, n: Int = 1) = repeat(n) { t.press(b, it > 0); t.release(b) }
+            // Phrase 7 twice in a row, and an empty step after the third.
+            for ((i, p) in listOf(5, 7, 7, NONE, 9).withIndex()) s[chains + i * 2] = p
+            s[songs] = 0; phraseScreen()
+            assertEquals(5, get<Int>("phrase")); go(Btn.UP); assertEquals(0, row()); assertEquals(5, get<Int>("phrase"))
+            go(Btn.DOWN, 15); assertEquals(15, row()); assertEquals(5, get<Int>("phrase"))
+            go(Btn.DOWN); assertEquals(0, row()); assertEquals(7, get<Int>("phrase"))
+            go(Btn.UP); assertEquals(15, row()); assertEquals(5, get<Int>("phrase"))
+            go(Btn.DOWN, 60); assertEquals(15, row()); assertEquals(7, get<Int>("phrase"))
+            go(Btn.UP, 31); assertEquals(0, row()); assertEquals(7, get<Int>("phrase")); go(Btn.UP); assertEquals(5, get<Int>("phrase"))
+            // A block to copy stays within its phrase.
+            t.press(Btn.SELECT, false); t.press(Btn.B, false); t.releaseAll(); go(Btn.DOWN); assertEquals(5, get<Int>("phrase"))
+        }
+        Song().let { s -> Tracker(s, Engine(s, 48000, 1), FakeHost()).let { t -> check(s, t, Song.CHAIN, Song.SONG) { t.goTo(Screen.CHAIN); t.goTo(Screen.PHRASE) } } }
+        GenSong().let { s -> GenTracker(s, GenEngine(s, 48000, 1), FakeHost()).let { t -> check(s, t, GenSong.CHAIN, GenSong.SONG) { t.goTo(GenTracker.Page.CHAIN); t.goTo(GenTracker.Page.PHRASE) } } }
+        SidSong().let { s -> SidTracker(s, SidEngine(s, 48000, 1), FakeHost()).let { t -> check(s, t, SidSong.CHAIN, SidSong.SONG) { t.goTo(SidTracker.Page.CHAIN); t.goTo(SidTracker.Page.PHRASE) } } }
+    }
+
     private val song = Song().also { Demo.fill(it) }
     private val engine = Engine(song, 48000, 1)
     private val host = FakeHost()

@@ -267,6 +267,7 @@ F oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and C-
 | Hold A + left/right | Change the value by 1 |
 | Hold A + up/down | Change the first of two digits, which is a step of 16, or a note by an octave |
 | Hold B + A | Delete |
+| Down on the last row of a phrase, up on the first | Go on in the next or the previous phrase of the chain. On the NES, in the next or the previous frame |
 | Hold B + direction pad | Go to the next phrase, chain, channel or number |
 | START | Play or stop what is on the screen |
 | SELECT + START | Play the whole song |

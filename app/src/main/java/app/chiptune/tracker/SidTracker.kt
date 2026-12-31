@@ -647,6 +647,12 @@ class SidTracker(val song: SidSong, private val engine: SidEngine, private val h
 
     private fun move(dx: Int, dy: Int) {
         if (screen == Page.HELP) { helpPage = (helpPage + dx + dy).mod(HELP.size); return }
+        if (screen == Page.PHRASE && markRow < 0 && row + dy !in 0..15) {
+            // The phrases of a chain follow each other without a seam. At its ends the cursor stays where it is.
+            val r = song.stepBeside(chain, curRow[Page.CHAIN.ordinal], phrase, dy)
+            if (r >= 0) { phraseOfChain(r); row = if (dy > 0) 0 else 15 }
+            return
+        }
         if (screen == Page.SONG) {
             songRow = (songRow + dy).coerceIn(0, ChainSong.MANY - 1); ch = (ch + dx).coerceIn(0, S.CHANNELS - 1)
         } else {
