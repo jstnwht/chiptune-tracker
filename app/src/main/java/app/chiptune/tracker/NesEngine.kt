@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -105,38 +106,51 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
 
     // ---- audio --------------------------------------------------------------------------
 
-    // Two-times oversampled output is filtered down with a short half-band filter.
+    // The sound is made at [OVER] times the output rate, and this filter leaves out what is too high for the output.
     private val taps = DoubleArray(TAPS) {
         val x = it - TAPS / 2
-        val sinc = if (x == 0) 0.5 else sin(PI * x / 2) / (PI * x)
+        val sinc = if (x == 0) CUT else sin(PI * x * CUT) / (PI * x)
         sinc * (0.54 + 0.46 * cos(2 * PI * x / (TAPS - 1)))
     }
     private val hist = DoubleArray(TAPS)
     private var histPos = 0
-    private var dc = 0.0; private var last = 0.0
-    private val dcCoef = 1 - 2 * PI * 12 / rate
+    private var dc = 0.0; private var last = 0.0; private var soft = 0.0
+    private var fresh = true
+    // What the console does to the sound on its way out. The NES takes away some bass and the highest treble. The VRC6 only
+    // worked in the Japanese Famicom, which keeps more of both.
+    private val nesBass = exp(-2 * PI * 90 / rate)
+    private val famicomBass = exp(-2 * PI * 37 / rate)
+    private val nesTreble = 1 - exp(-2 * PI * 14000 / (rate * OVER))
+
+    /** The triangle, noise and samples together. */
+    private fun mixed(x: Double) = if (x > 0) REST / (1 / x + 100) else 0.0
 
     override fun render(out: ShortArray, frames: Int) {
         while (true) (events.poll() ?: break)()
         val chip = song.vrc6
-        val clocks = CPU / rate / 2
+        val clocks = CPU / rate / OVER
+        val bass = if (chip) famicomBass else nesBass
         for (i in 0 until frames) {
             if (toTick <= 0) { tick(); toTick += rate / 60.0 }
             toTick -= 1
-            for (sub in 0..1) {
+            for (sub in 0 until OVER) {
                 // The NES mixes its own channels in two groups, and loud ones press the others in their group down a little.
                 val pulses = voices[0].sample(clocks) + voices[1].sample(clocks)
                 val rest = voices[2].sample(clocks) / 8227 + voices[3].sample(clocks) / 12241 + voices[4].sample(clocks) / 22638
                 var x = if (pulses > 0) 95.88 / (8128 / pulses + 100) else 0.0
-                if (rest > 0) x += 159.79 / (1 / rest + 100)
-                // The VRC6 adds its channels up evenly. Its pulses are as loud as those of the NES.
-                if (chip) x += (voices[5].sample(clocks) + voices[6].sample(clocks) + voices[7].sample(clocks)) * VRC6_STEP
-                hist[histPos] = x
+                x += mixed(rest)
+                val base = voices[4].base
+                if (base > 0) { val m = voices[2].middle / 8227; x -= mixed(m + base / 22638) - mixed(m) }
+                // The VRC6 adds its channels up evenly, and upside down. Its pulses are as loud as those of the NES.
+                if (chip) x -= (voices[5].sample(clocks) + voices[6].sample(clocks) + voices[7].sample(clocks)) * VRC6_STEP
+                if (fresh) { fresh = false; soft = x; last = x; hist.fill(x) } // no thump when the sound starts
+                soft += (x - soft) * (if (chip) 1.0 else nesTreble)
+                hist[histPos] = soft
                 histPos = (histPos + 1) % TAPS
             }
             var x = 0.0; var p = histPos
             for (t in 0 until TAPS) { x += hist[p] * taps[t]; if (++p == TAPS) p = 0 }
-            dc = x - last + dcCoef * dc; last = x
+            dc = x - last + bass * dc; last = x
             val a = abs(dc * GAIN)
             val y = if (a < 0.8) a else 0.8 + 0.2 * (1 - 1 / (1 + (a - 0.8) * 5))
             val s = ((if (dc < 0) -y else y) * 32000).roundToInt().toShort()
@@ -178,11 +192,17 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         // The oscillator
         private var period = 0; private var level = 0; private var duty = 0
         private var pos = 0.0
+        private var begun = false
         private var lfsr = 1
         private var bits: BooleanArray? = null
         private var delta = 0               // rests at 0, since a high level here makes the triangle and noise quieter
         private var ready = false           // whether it has reached the middle, where samples start
-        private var hold = 0
+        private var rest = 0
+        /** Where the triangle is, or its average while it moves. */
+        val middle get() = if (mute[ch]) 0.0 else if (level > 0) 7.5 else hold.toDouble()
+        /** How far the level has moved to get ready, or back to rest. It is left out of the sound, where it would be a thump. */
+        val base get() = if (mute[ch]) 0.0 else rest.toDouble()
+        private var hold = 15               // where the triangle stands still. A new console starts at the top
 
         /** How loud it is, 0 to 1, and the note that sounds. For the screen. */
         @Volatile var loud = 0f; private set
@@ -192,7 +212,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             on = false; held = false; vol = 15 * 8; bend = 0.0; glideFrom = 0.0
             glide = 0; trem = 0; tremPhase = 0; volSlide = 0; lastCmd = 0
             freshNote()
-            delayed = -1; bits = null; delta = 0; level = 0; loud = 0f; shown = 0
+            delayed = -1; bits = null; delta = 0; rest = 0; level = 0; loud = 0f; shown = 0
         }
 
         private fun freshNote() {
@@ -271,7 +291,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
 
         fun start(n: Int, i: Int, volume: Int) {
             note = n; instr = i; vol = volume * 8
-            on = true; bend = 0.0; glideFrom = 0.0
+            on = true; begun = true; bend = 0.0; glideFrom = 0.0
             freshNote()
             if (ch == NesSong.DMC) { bits = Delta.samples[(n - 1) and 15]; pos = 0.0; ready = false }
             startMacros()
@@ -323,7 +343,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             if (ch == NesSong.DMC) {
                 if (repeat > 0 && on && --repeatCount < 0) { repeatCount = repeat - 1; bits = Delta.samples[(note - 1) and 15]; pos = 0.0; ready = false }
                 period = DMC_RATES[sampleRate]
-                if (bits == null) delta = (delta - 4).coerceAtLeast(0)
+                if (bits == null) { delta = (delta - 4).coerceAtLeast(0); rest = if (delta == 0) 0 else (rest - 4).coerceAtLeast(0) }
                 loud = if (bits != null) .8f else 0f; shown = if (bits != null) note else 0
                 return
             }
@@ -378,7 +398,11 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
                 // The NES has 11 bits for the pitch, the VRC6 has 12.
                 val top = if (ch >= NesSong.VP1) 4095 else 2047
                 if (sweep != 0 && p > top) v = 0 // a sweep that goes too low ends in silence
+                val before = period
                 period = p.roundToInt().coerceIn(0, top)
+                // A new note starts its wave over: on the NES when the high byte of the pitch changes, on the VRC6 after silence.
+                // The NES does that in slides and vibrato too, where it clicks. That is left out on purpose.
+                if (begun) { begun = false; if (if (ch >= NesSong.VP1) level == 0 else ch < NesSong.TRI && before shr 8 != period shr 8) pos = 0.0 }
                 shown = nearest(period)
                 if (ch < NesSong.TRI && period < 8) v = 0 // too high for the chip
             }
@@ -410,7 +434,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
                 NesSong.PU1, NesSong.PU2 -> stepped(clocks / (2 * (period + 1)), 8) { if (DUTY[duty and 3] shr it and 1 != 0) level else 0 }
                 NesSong.NOI -> noise(clocks / period)
                 NesSong.SAW -> stepped(clocks / (2 * (period + 1)), 7) { (it * level and 255) shr 3 }
-                else -> stepped(clocks / (period + 1), 16) { if (it <= duty) level else 0 }
+                else -> stepped(clocks / (period + 1), 16) { if (it >= 15 - duty) level else 0 }
             })
         }
 
@@ -453,8 +477,8 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             if (b != null) {
                 if (!ready) { // a millisecond or two
                     pos += clocks / period
-                    while (pos >= 1 && delta != 64) { pos--; delta += if (delta < 64) 1 else -1 }
-                    if (delta == 64) { ready = true; pos = 0.0 }
+                    while (pos >= 1 && delta != 64) { pos--; delta += if (delta < 64) 1 else -1; rest += if (rest < 64) 1 else 0 }
+                    if (delta == 64) { ready = true; rest = 64; pos = 0.0 }
                     return heard(delta.toDouble())
                 }
                 val was = pos.toInt()
@@ -470,8 +494,12 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
 
     companion object {
         const val CPU = 1789773.0
-        private const val TAPS = 15
+        private const val OVER = 4
+        private const val TAPS = 63
+        private const val CUT = 0.92 / OVER
         private const val GAIN = 1.25
+        /** Triangle, noise and samples: 159.79 in the NESdev formula, and 5% less as measured for NSFPlay. */
+        private const val REST = 159.79 * 0.95
         private const val VRC6_STEP = 0.00996
         /** How far vibrato bends, in steps of the period. These are FamiTracker's values, so that vibrato sounds the same. */
         private val DEPTH = doubleArrayOf(1.0, 1.5, 2.5, 4.0, 5.0, 7.0, 10.0, 12.0, 14.0, 17.0, 22.0, 30.0, 44.0, 64.0, 96.0, 128.0)

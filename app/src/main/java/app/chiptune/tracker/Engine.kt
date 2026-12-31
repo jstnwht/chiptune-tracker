@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -33,10 +34,10 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
     private var toCtl = 0.0
     private var ctlCount = 0
 
-    // Two-times oversampled output is filtered down with a short half-band filter.
+    // The sound is made at [OVER] times the output rate, and this filter leaves out what is too high for the output.
     private val taps = DoubleArray(TAPS) {
         val x = it - TAPS / 2
-        val sinc = if (x == 0) 0.5 else sin(PI * x / 2) / (PI * x)
+        val sinc = if (x == 0) CUT else sin(PI * x * CUT) / (PI * x)
         sinc * (0.54 + 0.46 * cos(2 * PI * x / (TAPS - 1)))
     }
     private val histL = DoubleArray(TAPS)
@@ -44,7 +45,8 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
     private var histPos = 0
     private var dcL = 0.0; private var dcR = 0.0
     private var inL = 0.0; private var inR = 0.0
-    private val dcCoef = 1 - 2 * PI * 12 / rate
+    // The capacitor behind the output of the first Game Boy, which takes some of the lowest bass away.
+    private val dcCoef = 0.999958.pow(4194304.0 / rate)
 
     init { resetSettings() }
 
@@ -129,10 +131,10 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             val n = minOf(frames - i, minOf(toTick, toCtl).toInt() + 1)
             for (k in 0 until n) {
                 var l = 0.0; var r = 0.0
-                for (sub in 0..1) {
+                for (sub in 0 until OVER) {
                     l = 0.0; r = 0.0
                     for (v in voices) {
-                        val s = v.sample(rate * 2.0)
+                        val s = v.sample(rate * OVER.toDouble())
                         if (v.pan and 1 != 0) l += s
                         if (v.pan and 2 != 0) r += s
                     }
@@ -272,6 +274,9 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         private var kitPos = 0.0
         private var kitData = Kit.samples[0]
         private var gain = 0.0
+        private var lost = 0                // bits that the wave channel's volume leaves out
+        private var restartWave = false
+        private var was = 0.0; private var seam = 0.0
 
         fun resetSequence() {
             wrapped = false; nextRow = 0; ticksLeft = 0; groove = 0; groovePos = 0
@@ -384,7 +389,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             preview(n, (0..63).firstOrNull { song.instrType(it) == Song.T_WAVE } ?: 0)
             type = Song.T_WAVE; on = true; note = n.toDouble(); shownNote = n
             fine = 0.0; vibDepth = 0; table = Song.NONE; length = 0; pan = 3; sweep = 0
-            vol = 15; env = 0
+            vol = 15; lost = 0; env = 0
             bank = synth; waveLen = 15; waveSpeed = 4; frameCount = 0; frameDir = 1; frameShift = 0
             frame = only.coerceAtLeast(0); wavePlay = if (only >= 0) 3 else 0
         }
@@ -421,6 +426,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         private fun restartSound() {
             when (type) {
                 Song.T_WAVE -> {
+                    restartWave = true
                     bank = song[ia + Song.I_SHAPE] and 15
                     frame = 0; frameDir = 1; frameCount = 0; frameShift = 0
                     waveSpeed = song[ia + Song.I_WSPD].coerceAtLeast(1)
@@ -428,6 +434,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
                     wavePlay = song[ia + Song.I_WPLAY] and 3
                 }
                 Song.T_KIT -> {
+                    restartWave = true
                     kitPos = 0.0
                     kitData = Kit.samples[(note.toInt() - 1).mod(16)]
                 }
@@ -436,7 +443,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         }
 
         private fun startEnvelope(e: Int) {
-            if (type == Song.T_WAVE || type == Song.T_KIT) { vol = WAVE_VOL[e and 3]; env = 0 }
+            if (type == Song.T_WAVE || type == Song.T_KIT) { vol = WAVE_VOL[e and 3]; lost = WAVE_LOST[e and 3]; env = 0 }
             else { vol = e shr 4; env = e and 15 }
             envCount = 0
         }
@@ -587,17 +594,25 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             if (slidePos < 1) slidePos = (slidePos + slideStep).coerceAtMost(1.0)
             bend = (bend + bendRate / CTL).coerceIn(-120.0, 120.0)
             if (vibDepth > 0) vibPhase = (vibPhase + (vibSpeed + 1) * 0.9 / CTL) % 1.0
-            // Pulse sweep: x is the time between steps in 1/128 s, y the shift (9-F goes up).
-            if (sweep != 0 && type != Song.T_NOISE) {
+            // The sweep of the first pulse: x is the time between steps in 1/128 s, and y the shift (9-F goes up). Each step
+            // moves the pitch register by a part of itself, so a small shift goes far.
+            if (sweep != 0 && ch == 0) {
                 val pace = (sweep shr 4) and 7
                 val shift = sweep and 7
                 if (pace != 0 && shift != 0 && ++sweepCount >= pace * 2) {
                     sweepCount = 0
-                    bend += 6.0 * shift / 8 * (if (sweep and 8 != 0) 1 else -1)
+                    val x = register(pitchNow() + fine + tableTsp)
+                    val to = if (sweep and 8 != 0) x + (x shr shift) else x - (x shr shift)
+                    // The chip looks one step ahead for a pitch that is too high.
+                    if (sweep and 8 != 0 && to + (to shr shift) > 2047) { on = false; return }
+                    bend += 12 * log2((2048.0 - x) / (2048 - to))
                 }
             }
             updatePitch()
         }
+
+        /** A pitch in the coarse steps of the Game Boy's 11-bit pitch register. */
+        private fun register(p: Double) = (2048 - 131072 / (440 * 2.0.pow((p + 35 - 69) / 12))).roundToInt().coerceIn(0, 2047)
 
         fun updatePitch() {
             if (!on) return
@@ -618,10 +633,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             }
             when (type) {
                 Song.T_PULSE, Song.T_WAVE -> {
-                    val f = 440 * 2.0.pow((p + 35 - 69) / 12)
-                    // Tuned in the same coarse steps as the Game Boy's 11-bit period register.
-                    val x = (2048 - 131072 / f).roundToInt().coerceIn(0, 2047)
-                    hz = 131072.0 / (2048 - x) / (if (type == Song.T_WAVE) 2 else 1)
+                    hz = 131072.0 / (2048 - register(p)) / (if (type == Song.T_WAVE) 2 else 1)
                 }
                 Song.T_NOISE -> {
                     val want = 1024 * 2.0.pow((p + shapeShift - 1) / 12)
@@ -642,19 +654,35 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             val target = if (on && !mute[ch]) vol / 15.0 * 0.22 else 0.0
             gain += (target - gain) * GAIN_SMOOTH
             if (hz <= 0 || gain < 1e-5 && target == 0.0) return 0.0
+            if (type == Song.T_WAVE || type == Song.T_KIT) return waves(fs)
             return gain * when (type) {
                 Song.T_PULSE -> stepped(hz * 8 / fs, 8) { if (DUTY[duty][it]) 1.0 else -1.0 }
-                Song.T_WAVE -> {
-                    val w = Song.WAVE + (bank * 16 + ((frame + frameShift) and 15)) * 32
-                    stepped(hz * 32 / fs, 32) { (song[w + it] - 7.5) / 7.5 } * 1.3
-                }
-                Song.T_KIT -> {
-                    val i = kitPos.toInt()
-                    kitPos += hz / fs
-                    if (i < kitData.size) kitData[i] * 1.7 else { on = false; 0.0 }
-                }
                 else -> noise(hz / fs)
             }
+        }
+
+        /**
+         * The wave channel, as loud as the others. Its volume drops the lowest bits of each step, so a quiet wave is coarser.
+         * A new note starts its wave from the beginning, and the jump that this makes is smoothed out.
+         */
+        private fun waves(fs: Double): Double {
+            if (restartWave) { restartWave = false; phase = 0.0; seam = was }
+            val full = 15 shr lost; val scale = 15.0 / full
+            var x = when {
+                type == Song.T_WAVE -> {
+                    val w = Song.WAVE + (bank * 16 + ((frame + frameShift) and 15)) * 32
+                    stepped(hz * 32 / fs, 32) { ((song[w + it] shr lost) - full / 2.0) / 7.5 * scale }
+                }
+                kitPos < kitData.size -> {
+                    val v = ((kitData[kitPos.toInt()] + 1) * 7.5).roundToInt() shr lost
+                    kitPos += hz / fs
+                    (v - full / 2.0) / 7.5 * scale
+                }
+                else -> { on = false; 0.0 }
+            } * gain
+            if (seam != 0.0) { x += seam; seam = if (abs(seam) < 1e-5) 0.0 else seam * (1 - GAIN_SMOOTH) }
+            was = x
+            return x
         }
 
         private inline fun stepped(inc: Double, steps: Int, value: (Int) -> Double): Double {
@@ -692,9 +720,13 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
 
     companion object {
         const val CTL = 256
-        private const val TAPS = 15
-        private const val GAIN_SMOOTH = 0.03
-        private val WAVE_VOL = intArrayOf(0, 4, 8, 15)
+        private const val OVER = 4
+        private const val TAPS = 63
+        private const val CUT = 0.92 / OVER
+        private const val GAIN_SMOOTH = 0.06 / OVER
+        // The wave channel's volumes are a quarter (of 0-15, so 0-3), half (0-7) and full.
+        private val WAVE_VOL = intArrayOf(0, 3, 7, 15)
+        private val WAVE_LOST = intArrayOf(0, 2, 1, 0)
         private val DUTY = arrayOf(
             booleanArrayOf(false, false, false, false, false, false, false, true),
             booleanArrayOf(true, false, false, false, false, false, false, true),

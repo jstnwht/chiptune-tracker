@@ -66,7 +66,7 @@ class NesTest {
             return x.count { it > mid } / x.size.toDouble()
         }
         listOf(.125, .25, .5, .75).forEachIndexed { d, v -> assertEquals(v, high(0, d), .02) }
-        for (d in 0..7) assertEquals((d + 1) / 16.0, high(5, d), .02)
+        for (d in 0..7) assertEquals(1 - (d + 1) / 16.0, high(5, d), .02) // the VRC6 comes out upside down
         // A full VRC6 pulse is about as loud as a full NES pulse.
         fun loud(ch: Int): Double { plain(0, if (ch == 5) 7 else 2); engine.preview(ch, NesDemo.note("A2"), 0); play(.1); return rms(play(.2)).also { engine.previewOff(ch); play(.1) } }
         assertEquals(1.0, loud(5) / loud(0), .15)
@@ -275,5 +275,20 @@ class NesTest {
             assertTrue(song.frames in 1..NesSong.MAX_FRAMES && song.rows in 1..64 && t.row < song.rows && t.frame < song.frames && t.ch < song.channels)
         }
         val s = NesSong(); assertTrue(s.fromBytes(song.toBytes())); assertArrayEquals(song.d, s.d)
+    }
+
+    /** With the VRC6 on, sound leaves through the Famicom. Without it, through the NES, which cuts more bass. */
+    @Test fun consolesFilterTheirOutput() {
+        plain()
+        fun low(chip: Int): Double { song[NesSong.VRC6] = chip; engine.preview(2, NesDemo.note("A0"), 0); play(.3); return rms(play(.3)).also { engine.previewOff(2); play(.1) } }
+        val f = 55.0; fun pass(cut: Double) = 1 / sqrt(1 + (cut / f).pow(2))
+        assertEquals(pass(90.0) / pass(37.0), low(0) / low(1), .03)
+    }
+
+    /** The jump to the middle that a sample needs is not heard. */
+    @Test fun samplesStartWithoutAThump() {
+        play(.1); engine.preview(4, 14, 0) // a shaker, which has no bass of its own
+        val x = play(.03); println("before the sample moves: ${x.take(90).maxOf { abs(it) }}")
+        assertTrue(x.take(90).maxOf { abs(it) } < .02)
     }
 }

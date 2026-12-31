@@ -167,4 +167,23 @@ class EngineTest {
         assertEquals(16 * 16 * 6 * 2.5 / 140 + .5, sec, .01)
         assertTrue(peak in 9000..31000)
     }
+
+    /** All channels have the same range on the chip, and quiet waves lose their lowest bits. */
+    @Test fun wavesAreAsLoudAsPulses() {
+        fun swing(x: DoubleArray) = x.slice(12000 until 20000).let { it.max() - it.min() }
+        val p = plain(); note(p, 0, 37); val w = plain(Song.T_WAVE); note(w, 0, 49)
+        for (i in 0 until 512) w[Song.WAVE + i] = if (i % 32 < 16) 15 else 0
+        val full = swing(play(p, .5))
+        for ((v, part) in listOf(3 to 1.0, 2 to 7 / 15.0, 1 to 3 / 15.0)) {
+            w[Song.INSTR + Song.I_ENV] = v; assertEquals("volume $v", part, swing(play(w, .5, 2)) / full, .02)
+        }
+    }
+
+    /** The register moves by an eighth of itself each step, down to where nothing is left to take away. */
+    @Test fun sweepFollowsTheChip() {
+        val s = plain(); note(s, 0, 49, 0, 'S', 0x23)
+        near(64.2, pitch(play(s, 1.0), .7, .3))
+        note(s, 0, 25, 0, 'S', 0x2C); assertTrue(rms(play(s, .6), .2, .3) < .005) // too high for the register
+        val x = play(s, .6, 1); near(261.6, pitch(x, .1, .4))                     // the second pulse has no sweep
+    }
 }

@@ -36,7 +36,8 @@ instrument, a volume and two commands. START loops the frame on the screen, and 
 
 **VRC6.** PROJ, VRC6 adds the three extra channels. Only some Japanese cartridges had that chip, so it is off at
 first. Turning it off hides and silences the channels but keeps their notes, in the saved file too. "Lantern Run", the
-NES demo song, has parts for it.
+NES demo song, has parts for it. With the chip on, the app sounds like the Famicom that it was made for, which has a
+little more bass and treble than the NES.
 
 | Tab | Screen |
 | --- | --- |
@@ -199,11 +200,22 @@ Numbers are in hexadecimal. X is the first digit and Y the second.
 | O | Output | 1 left, 2 right, 3 both |
 | P | Pitch bend | 01-7F up, 80-FF down |
 | R | Retrigger | X changes the volume, Y is the ticks between hits |
-| S | Sweep | X is the time, Y 1-7 goes down and 9-F up. On noise, changes the pitch |
+| S | Sweep | X is the time, Y 1-7 goes down and 9-F up, fastest at 1 and 9. On pulses it only works on PU1. On noise, changes the pitch |
 | T | Tempo | Beats per minute |
 | V | Vibrato | X speed, Y depth |
 | W | Wave | Pulse width 0-3. On waves, X speed and Y length |
 | Z | Random | Repeats the last command with random changes up to X and Y |
+
+## How close it is to the real chips
+
+The sound was checked against the chip emulators in Furnace: SameBoy's for the Game Boy, and NSFPlay's for the NES and
+VRC6. With the same notes, each channel's volume and overtones come out within about half a decibel up to 16 kHz.
+
+- **Game Boy** sounds like the first model, from its output before the speaker.
+- **NES** mixes its channels unevenly, as the console does: loud samples press down the triangle and noise.
+- **Left out on purpose:** the clicks and pops that the chips make when volumes change, and in NES vibrato and slides.
+- **Estimates:** real consoles differ from each other. The filters at the output of the NES and Famicom follow the NESdev
+  Wiki, where older versions list one more bass filter. The app has none of the hum, hiss or speaker sound.
 
 ## Building
 
@@ -244,6 +256,11 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   can't open FamiTracker files.
 - The [NESdev Wiki](https://www.nesdev.org/wiki/VRC6_audio) and its
   [APU reference](https://www.nesdev.org/apu_ref.txt) were the references for the NES and VRC6 sound chips.
+- [Pan Docs](https://gbdev.io/pandocs/Audio_details.html) was the reference for the Game Boy's sound chip and its output.
+- [Furnace](https://github.com/tildearrow/furnace), with the chip emulators of
+  [SameBoy](https://github.com/LIJI32/SameBoy) and [NSFPlay](https://github.com/bbbradsmith/nsfplay), was used to measure
+  how close the sound is. None of their code is in the app. The level of the NES triangle, noise and samples follows
+  NSFPlay's measurements.
 - The 5x7 letters are the classic font from the
   [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library) (BSD license).
 - "First Light" and "Lantern Run", the demo songs in the app, are original.
