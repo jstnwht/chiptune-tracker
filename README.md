@@ -1,10 +1,15 @@
 # Chiptune Tracker
 
-A four-channel music tracker for Android with a Game Boy style sound. It works like LSDj: you build songs
-from short patterns, using a direction pad and two buttons.
+Two music trackers for Android in one app, each with its own sound engine and screens:
 
-- Two square wave channels, a wave channel for synths, drawn waves and drum samples, and a noise channel
-- Song, chain, phrase, instrument, table, groove, synth and wave screens
+- **Game Boy**, which works like LSDj: two square wave channels, a wave channel for synths, drawn waves and drum
+  samples, and a noise channel
+- **NES**, which works like FamiTracker: two pulses, triangle, noise and samples, plus the three channels of the
+  VRC6 cartridge chip when you turn them on
+
+To change between them, open PROJ, move to SYSTEM and press A. Each one keeps its own song open. Both use a direction
+pad and two buttons.
+
 - 16 built-in drum samples, and waves you can draw with a finger
 - Undo and redo, copy and paste, saved songs, and WAV export
 - Touch controls, upright or sideways, plus keyboards and game controllers
@@ -13,6 +18,48 @@ from short patterns, using a direction pad and two buttons.
 
 1. On an Android phone (Android 7 or newer), download `chiptune-tracker.apk`.
 2. Open it, and allow installs from unknown sources when asked.
+
+## The NES tracker
+
+The PATT screen shows every channel side by side, with the one under the cursor opened up. A row has a note, an
+instrument, a volume and two effects. START loops the frame on the screen, and SELECT + START plays the song from there.
+
+| Channel | Sound |
+| --- | --- |
+| PU1, PU2 | Square waves in four widths |
+| TRI | Triangle wave, for bass. It has no volume, only on and off |
+| NOI | Noise in 16 pitches, normal or metallic |
+| DMC | 16 drum samples in the NES's 1-bit format. Each note is another one |
+| VP1, VP2 | With VRC6: square waves in eight widths |
+| SAW | With VRC6: a sawtooth |
+
+**VRC6.** PROJ, VRC6 CHIP adds the three extra channels. Only some Japanese cartridges had that chip, so it is off at
+first. Turning it off hides and silences the channels but keeps their notes, in the saved file too. "Lantern Run", the
+NES demo song, has parts for it.
+
+| Tab | Screen |
+| --- | --- |
+| PATT | The notes. Press A twice for a note cut, three times for a release. Tap a channel's name to mute it |
+| ORDR | The frames of the song, and which pattern each channel plays in them |
+| INST | Draw how volume, arpeggio, pitch and pulse width change while a note plays, 60 steps a second |
+| SNDS | Ready-made instruments, and your own |
+| PROJ | System, title, speed, tempo, pattern length, VRC6 and colors |
+| FILE | Save, load, new song, WAV export, and song files in and out |
+| MIXR | Mute channels or hear one alone |
+| HELP | Controls and effects |
+
+| Effect | What it does | Effect | What it does |
+| --- | --- | --- | --- |
+| 0xy | Arpeggio, +x and +y semitones | Fxx | Speed up to 1F, tempo from 20 |
+| 1xx, 2xx | Slide up or down | Gxx | Wait xx ticks |
+| 3xx | Glide to each new note | Pxx | Fine pitch, 80 is normal |
+| 4xy | Vibrato, speed and depth | Qxy, Rxy | Slide y semitones up or down, speed x |
+| 7xy | Tremolo, speed and depth | Sxx | Cut after xx ticks |
+| Axy | Volume up x or down y | Vxx | Pulse width or noise type |
+| Bxx, Dxx | Jump to frame xx, or to row xx of the next | Wxx | Sample speed, 0F is the fastest |
+| Cxx | Stop the song | Xxx | Repeat the sample every xx ticks |
+
+Everything from here on is about the Game Boy tracker. The buttons do the same in both.
 
 ## Your first song
 
@@ -155,7 +202,10 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
 
 | File | What is in it |
 | --- | --- |
-| `Song.kt` | Song data and the `.chip` file format |
+| `Song.kt`, `NesSong.kt` | Song data |
+| `Chip.kt` | The `.chip` file format, shared by both systems. Older files are updated when the app starts |
+| `Deck.kt` | What a tracker needs to be part of the app |
+| `NesEngine.kt`, `NesTracker.kt`, `NesDemo.kt` | The NES sound chips, screens, instruments and demo song |
 | `Engine.kt`, `Synth.kt` | Sequencer, sound channels, wave synth and drum sounds |
 | `Tracker.kt`, `Pixels.kt` | Screens, editing and drawing |
 | `TrackerView.kt`, `MainActivity.kt`, `Audio.kt` | Touch controls, files and sound output on Android |
@@ -169,9 +219,14 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   structure, limits and features.
 - [Little Sound Dj effects commands](https://battleofthebits.com/lyceum/View/Little%20Sound%20Dj%20Effects%20Commands)
   on Battle of the Bits was the reference for what each command does.
+- [FamiTracker](http://famitracker.com/) is the inspiration for the NES screens, instruments and effect letters, with the
+  [Dn-FamiTracker effect list](https://dn-programming-core-management.github.io/Dn-help/hlp/effect_list.htm) as the
+  reference. This app has no code from either, and can't open their files.
+- The [NESdev Wiki](https://www.nesdev.org/wiki/VRC6_audio) and its
+  [APU reference](https://www.nesdev.org/apu_ref.txt) were the references for the NES and VRC6 sound chips.
 - The 5x7 letters are the classic font from the
   [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library) (BSD license).
-- "First Light", the demo song in the app, is original.
+- "First Light" and "Lantern Run", the demo songs in the app, are original.
 - The waves of the TALK preset come from jstnwht's own singing. [ONNX Runtime](https://onnxruntime.ai/) with the
   KUIELab MDX-Net models and [librosa](https://librosa.org/) helped measure it.
 - Made with [Kotlin](https://kotlinlang.org/) and the Android SDK, and tested with

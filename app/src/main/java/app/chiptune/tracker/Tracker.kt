@@ -29,10 +29,28 @@ interface Host {
     fun importSong()
     fun themeChanged()
     fun showLicenses()
+    /** Lets the user change to the tracker of another system. */
+    fun pickSystem() {}
+    /** Opens a song that is for another system, changing to its tracker. */
+    fun openElsewhere(b: ByteArray) = false
 }
 
-/** All tracker behavior and drawing, free of Android code. */
-class Tracker(val song: Song, private val engine: Engine, private val host: Host) {
+/** All behavior and drawing of the Game Boy style tracker, free of Android code. */
+class Tracker(val song: Song, private val engine: Engine, private val host: Host) : Deck {
+    override val sound: Sound get() = engine
+    override val picW get() = Pixels.W
+    override val picH get() = Pixels.H
+    override val rowHeight get() = Pixels.CH
+    override val colors get() = THEMES[theme]
+    override val tabs = Screen.entries.take(10).map { it.tab }
+    override val tab get() = screen.ordinal
+    override fun goToTab(i: Int) = goTo(Screen.entries[i])
+    override val songName get() = song.name
+    override fun songBytes() = song.toBytes()
+    override fun wavMaker(): (java.io.File) -> Unit {
+        val copy = Song().also { System.arraycopy(song.d, 0, it.d, 0, Song.SIZE) }
+        return { Wav.write(copy, it) }
+    }
 
     class Theme(val name: String, val bg: Int, val fg: Int, val dim: Int, val stripe: Int, val accent: Int, val body: Int)
 
@@ -47,7 +65,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     )
 
     var screen = Screen.SONG; private set
-    var theme = 0
+    override var theme = 0
     var dirty = false; private set
     private val held = java.util.EnumSet.noneOf(Btn::class.java)
 
@@ -97,7 +115,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     // ================================ input ==============================================
 
-    fun press(b: Btn, repeat: Boolean = false) {
+    override fun press(b: Btn, repeat: Boolean) {
         if (held.isEmpty()) before = song.d.copyOf()
         held.add(b)
         val sel = Btn.SELECT in held; val a = Btn.A in held; val bb = Btn.B in held
@@ -130,13 +148,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         }
     }
 
-    fun release(b: Btn) {
+    override fun release(b: Btn) {
         held.remove(b)
         if (b == Btn.A && previewing >= 0) { engine.previewOff(previewing); previewing = -1 }
         if (held.isEmpty()) commit()
     }
 
-    fun releaseAll() { for (b in Btn.entries) if (b in held) release(b) }
+    override fun releaseAll() { for (b in Btn.entries) if (b in held) release(b) }
 
     /** Closes one editing gesture, making it a single undo step. */
     private fun commit() {
@@ -152,8 +170,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     /** Runs a change that arrives outside a button press, such as a typed name. */
     fun change(f: () -> Unit) { before = song.d.copyOf(); f(); commit() }
 
-    fun undo() = swap(undo, redo, "UNDO")
-    fun redo() = swap(redo, undo, "REDO")
+    override fun undo() = swap(undo, redo, "UNDO")
+    override fun redo() = swap(redo, undo, "REDO")
 
     private fun swap(from: ArrayDeque<ByteArray>, to: ArrayDeque<ByteArray>, what: String) {
         releaseAll()
@@ -165,7 +183,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         say(what)
     }
 
-    fun say(s: String) { message = s; messageTime = clock() }
+    override fun say(s: String) { message = s; messageTime = clock() }
 
     fun markSaved() { dirty = false }
 
@@ -342,6 +360,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         listOf(Cell(1, 8, Kind.ACTION, text = "HELP: CONTROLS", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP) })),
         listOf(Cell(1, 9, Kind.ACTION, text = "HELP: WAVES", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP); helpPage = WAVE_HELP })),
         listOf(Cell(1, 11, Kind.ACTION, text = "LICENSES", w = 14, help = "A: SHOW", action = { host.showLicenses() })),
+        listOf(Cell(1, 13, Kind.ACTION, text = "SYSTEM: GB", w = 14, help = "A: CHANGE TO NES...", action = { host.pickSystem() })),
     )
 
     private fun fileCells(): List<List<Cell>> {
@@ -363,7 +382,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         return top + files.mapIndexed { i, n ->
             act(10 + i - fileTop, n, "A: LOAD  B+A: DELETE") {
                 val b = host.loadSong(n)
-                if (b == null || !openBytes(b)) say("CAN'T READ SONG")
+                if (b == null || !openBytes(b) && !host.openElsewhere(b)) say("CAN'T READ SONG")
             }
         }
     }
@@ -452,9 +471,9 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     }
 
     /** The saved song that is open, which SAVE may replace without asking. */
-    var currentFile = ""
+    override var currentFile = ""
 
-    fun openBytes(b: ByteArray): Boolean {
+    override fun openBytes(b: ByteArray): Boolean {
         val s = Song()
         if (!s.fromBytes(b)) return false
         replaceSong { System.arraycopy(s.d, 0, song.d, 0, Song.SIZE) }
@@ -479,7 +498,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private val visited = ArrayList<Screen>()
 
     /** Returns to the screen before this one, or says false when there is none. */
-    fun back(): Boolean {
+    override fun back(): Boolean {
         val s = visited.removeLastOrNull() ?: return false
         goTo(s)
         visited.removeLastOrNull() // the screen just left
@@ -880,7 +899,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     fun toggleMute(c: Int) { engine.mute[c] = !engine.mute[c] }
 
-    fun solo(c: Int) {
+    override fun solo(c: Int) {
         val already = (0..3).all { engine.mute[it] == (it != c) }
         for (i in 0..3) engine.mute[i] = !already && i != c
     }
@@ -888,13 +907,13 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     // ================================ touch on the picture ===============================
 
     /** The channel whose name is at this spot, or -1. */
-    fun channelAt(x: Int, y: Int) =
+    override fun channelAt(x: Int, y: Int) =
         if (screen != Screen.HELP && x >= 15 * 8 && y in 30 until 110) (y - 30) / 20 else -1
 
     val drawsWave get() = screen == Screen.WAVE
-    val canScroll get() = screen == Screen.SONG
+    override val canScroll get() = screen == Screen.SONG
 
-    fun tap(x: Int, y: Int) {
+    override fun tap(x: Int, y: Int) {
         if (screen == Screen.HELP) { helpPage = (helpPage + 1) % HELP.size; return }
         channelAt(x, y).let { if (it >= 0) return toggleMute(it) }
         if (screen == Screen.WAVE && y in 160 until 178) { frame = (x / 10).coerceIn(0, 15); return }
@@ -908,7 +927,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         else { row = target; col = c; insertAddr = -1 }
     }
 
-    fun scrollBy(rows: Int) {
+    override fun scrollBy(rows: Int) {
         if (screen != Screen.SONG) return
         songTop = (songTop + rows).coerceIn(0, 240)
         songRow = songRow.coerceIn(songTop, songTop + 15)
@@ -916,7 +935,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     private var drawX = -1; private var drawV = 0
 
-    fun drawWave(x: Int, y: Int, start: Boolean) {
+    override fun drawWave(x: Int, y: Int, start: Boolean) {
         if (start) { before = song.d.copyOf(); drawX = -1 }
         val i = ((x - WX) / 4).coerceIn(0, 31)
         val v = (15 - (y - WY) / 6).coerceIn(0, 15)
@@ -931,16 +950,16 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         if (start && engine.mode == Engine.Mode.STOP) { engine.previewSynth(lastNote, synth, frame); previewing = 2 }
     }
 
-    fun endWave() {
+    override fun endWave() {
         if (previewing >= 0) { engine.previewOff(previewing); previewing = -1 }
         commit()
     }
 
-    fun inWave(x: Int, y: Int) = screen == Screen.WAVE && x < WX + 134 && y in WY - 8..WY + 100
+    override fun inWave(x: Int, y: Int) = screen == Screen.WAVE && x < WX + 134 && y in WY - 8..WY + 100
 
     // ================================ drawing ============================================
 
-    fun draw(p: Pixels) {
+    override fun draw(p: Pixels) {
         val t = THEMES[theme]
         p.rect(0, 0, Pixels.W, Pixels.H, t.bg)
         if (screen == Screen.HELP) return drawHelp(p, t)

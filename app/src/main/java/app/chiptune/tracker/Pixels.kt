@@ -1,12 +1,12 @@
 package app.chiptune.tracker
 
-/** The 178 by 200 pixel picture that the tracker draws itself on, with its own 5x7 font. */
-class Pixels {
-    val px = IntArray(W * H)
+/** The picture that a tracker draws itself on, 178 by 200 pixels unless it asks for another size, with its own 5x7 font. */
+class Pixels(val w: Int = W, val h: Int = H) {
+    val px = IntArray(w * h)
 
-    fun rect(x: Int, y: Int, w: Int, h: Int, c: Int) {
-        for (j in y.coerceAtLeast(0) until (y + h).coerceAtMost(H))
-            for (i in x.coerceAtLeast(0) until (x + w).coerceAtMost(W)) px[j * W + i] = c
+    fun rect(x: Int, y: Int, width: Int, height: Int, c: Int) {
+        for (j in y.coerceAtLeast(0) until (y + height).coerceAtMost(h))
+            for (i in x.coerceAtLeast(0) until (x + width).coerceAtMost(w)) px[j * w + i] = c
     }
 
     /** Draws text at a character cell: 22 columns of 8 pixels, 20 rows of 10 pixels. */
@@ -15,13 +15,13 @@ class Pixels {
         textAt(col * CW, row * CH, s, fg)
     }
 
-    fun textAt(x: Int, y: Int, s: String, fg: Int) = s.forEachIndexed { i, c -> glyph(x + i * CW + 1, y + 1, c, fg) }
+    fun textAt(x: Int, y: Int, s: String, fg: Int, step: Int = CW) = s.forEachIndexed { i, c -> glyph(x + i * step + 1, y + 1, c, fg) }
 
     private fun glyph(x: Int, y: Int, c: Char, fg: Int) {
         val g = c.code - 32
         if (g !in 0..63) return
         for (i in 0 until 5) for (j in 0 until 8)
-            if (bit(g, i, j) && x + i < W && y + j < H) px[(y + j) * W + x + i] = fg
+            if (bit(g, i, j) && x + i < w && y + j < h) px[(y + j) * w + x + i] = fg
     }
 
     companion object {

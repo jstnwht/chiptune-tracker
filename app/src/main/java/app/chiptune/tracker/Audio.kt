@@ -17,7 +17,7 @@ import kotlin.concurrent.thread
 class AudioOut(context: Context) {
     private val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val rate = manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.takeIf { it in 22050..96000 } ?: 48000
-    lateinit var engine: Engine
+    @Volatile lateinit var engine: Sound
     @Volatile private var running = false
     private var worker: Thread? = null
 
@@ -57,12 +57,15 @@ class AudioOut(context: Context) {
 }
 
 object Wav {
-    fun write(song: Song, f: File, rate: Int = 48000) {
+    fun write(song: Song, f: File, rate: Int = 48000) = write(f, rate) { Engine.export(song, rate, write = it) }
+
+    /** [play] hands over blocks of stereo samples, and returns how many samples there were for each side. */
+    fun write(f: File, rate: Int, play: ((ShortArray, Int) -> Unit) -> Int) {
         RandomAccessFile(f, "rw").use { o ->
             o.setLength(0)
             o.write(ByteArray(44))
             val out = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
-            val frames = Engine.export(song, rate) { b, n ->
+            val frames = play { b, n ->
                 if (out.remaining() < n * 4) { o.write(out.array(), 0, out.position()); out.clear() }
                 for (i in 0 until n * 2) out.putShort(b[i])
             }

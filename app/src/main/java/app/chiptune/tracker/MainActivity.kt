@@ -27,19 +27,21 @@ import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 class MainActivity : Activity(), Host {
-    private val song = Song()
-    private lateinit var engine: Engine
+    /** A system that the app can make music for: its tracker, and where the song being worked on is kept. */
+    private class Console(val name: String, val id: Int, val kept: String, val pref: String, val deck: Deck)
+
+    private lateinit var systems: List<Console>
+    private lateinit var now: Console
+    private val tracker get() = now.deck
     private lateinit var audio: AudioOut
-    private lateinit var tracker: Tracker
     private lateinit var view: TrackerView
     private var lastBack = 0L
 
     private val songDir by lazy { File(filesDir, "songs").apply { mkdirs() } }
-    private val autosave by lazy { File(filesDir, "current.chip") }
     private val prefs by lazy { getSharedPreferences("tracker", MODE_PRIVATE) }
 
     private val unplugged = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = engine.stop()
+        override fun onReceive(c: Context, i: Intent) = tracker.sound.stop()
     }
 
     override fun onCreate(state: Bundle?) {
@@ -49,16 +51,24 @@ class MainActivity : Activity(), Host {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        val restored = try { autosave.exists() && song.fromBytes(autosave.readBytes()) } catch (e: Exception) { false }
-        if (!restored) Demo.fill(song)
-
+        upgradeSongs()
         audio = AudioOut(this)
-        engine = Engine(song, audio.rate)
-        audio.engine = engine
-        tracker = Tracker(song, engine, this)
-        tracker.theme = prefs.getInt("theme", 0).coerceIn(0, Tracker.THEMES.size - 1)
-        tracker.currentFile = prefs.getString("file", "")!!
-        view = TrackerView(this, tracker) { engine.mode != Engine.Mode.STOP }
+        val song = Song(); val nes = NesSong()
+        fun kept(name: String, open: (ByteArray) -> Boolean) = read(File(filesDir, name))?.let(open) ?: false
+        if (!kept("current.chip", song::fromBytes)) Demo.fill(song)
+        if (!kept("current-nes.chip", nes::fromBytes)) NesDemo.fill(nes)
+        systems = listOf(
+            Console("Game Boy", Chip.GAME_BOY, "current.chip", "", Tracker(song, Engine(song, audio.rate), this)),
+            Console("NES", Chip.NES, "current-nes.chip", "-nes", NesTracker(nes, NesEngine(nes, audio.rate), this)),
+        )
+        for (s in systems) {
+            val themes = if (s.id == Chip.NES) NesTracker.THEMES else Tracker.THEMES
+            s.deck.theme = prefs.getInt("theme" + s.pref, 0).coerceIn(0, themes.size - 1)
+            s.deck.currentFile = prefs.getString("file" + s.pref, "")!!
+        }
+        now = systems.firstOrNull { it.id == prefs.getInt("system", Chip.GAME_BOY) } ?: systems[0]
+        audio.engine = tracker.sound
+        view = TrackerView(this, tracker) { tracker.sound.playing }
         setContentView(view)
         view.requestFocus()
         if (!prefs.contains("theme")) tracker.say("PRESS START TO PLAY")
@@ -81,15 +91,46 @@ class MainActivity : Activity(), Host {
 
     override fun onStop() {
         unregisterReceiver(unplugged)
-        engine.stop()
+        tracker.sound.stop()
         audio.stop()
         super.onStop()
     }
 
     /** Keeps the song being worked on, saved or not, so that nothing is lost when the app closes. */
     private fun keep() {
-        try { replace(autosave, song.toBytes()) } catch (e: Exception) { toast("Couldn't keep your changes: ${e.message}") }
-        prefs.edit().putString("file", tracker.currentFile).apply()
+        try { replace(File(filesDir, now.kept), tracker.songBytes()) } catch (e: Exception) { toast("Couldn't keep your changes: ${e.message}") }
+        prefs.edit().putString("file" + now.pref, tracker.currentFile).apply()
+    }
+
+    /** Songs saved before the app knew more than one system get today's file format. */
+    private fun upgradeSongs() {
+        for (f in songDir.listFiles() ?: emptyArray()) if (f.name.endsWith(".chip"))
+            read(f)?.let { Chip.upgrade(it) }?.let { write(f, it) }
+    }
+
+    private fun changeTo(s: Console) {
+        if (s === now) return
+        view.cancelAll()
+        tracker.sound.stop()
+        keep()
+        now = s
+        audio.engine = tracker.sound
+        tracker.sound.stop() // in case it was left playing
+        view.tracker = tracker
+        prefs.edit().putInt("system", s.id).apply()
+    }
+
+    override fun pickSystem() {
+        AlertDialog.Builder(this).setTitle("Make music for").setSingleChoiceItems(systems.map { it.name }.toTypedArray(), systems.indexOf(now)) { d, i ->
+            d.dismiss(); changeTo(systems[i])
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    override fun openElsewhere(b: ByteArray): Boolean {
+        val s = systems.firstOrNull { it.id == Chip.systemOf(b) && it !== now } ?: return false
+        if (!s.deck.openBytes(b)) return false
+        changeTo(s)
+        return true
     }
 
     private fun replace(f: File, b: ByteArray) {
@@ -199,14 +240,14 @@ class MainActivity : Activity(), Host {
         AlertDialog.Builder(this).setTitle("Licenses").setMessage(text).setPositiveButton("Close", null).show()
     }
 
-    override fun themeChanged() { prefs.edit().putInt("theme", tracker.theme).apply() }
+    override fun themeChanged() { prefs.edit().putInt("theme" + now.pref, tracker.theme).apply() }
 
     override fun exportWav() = create("audio/x-wav", ".wav", WAV)
     override fun exportSong() = create("application/octet-stream", ".chip", SONG)
 
     private fun create(type: String, ext: String, code: Int) = launch(
         Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
-            .putExtra(Intent.EXTRA_TITLE, song.name.trim().ifEmpty { "song" }.replace('/', '-').lowercase() + ext), code)
+            .putExtra(Intent.EXTRA_TITLE, tracker.songName.trim().ifEmpty { "song" }.replace('/', '-').lowercase() + ext), code)
 
     override fun importSong() = launch(
         Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN)
@@ -223,7 +264,7 @@ class MainActivity : Activity(), Host {
         when (code) {
             WAV -> writeWav(uri)
             SONG -> try {
-                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(song.toBytes()) }
+                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(tracker.songBytes()) }
                 tracker.say("SONG FILE MADE")
             } catch (e: Exception) { toast("Couldn't write the file: ${e.message}") }
             OPEN -> {
@@ -235,7 +276,7 @@ class MainActivity : Activity(), Host {
                         buf.toByteArray()
                     }
                 } catch (e: Exception) { null }
-                if (b == null || !tracker.openBytes(b)) toast("That isn't a song from this app")
+                if (b == null || !tracker.openBytes(b) && !openElsewhere(b)) toast("That isn't a song from this app")
             }
         }
         view.invalidate()
@@ -243,12 +284,12 @@ class MainActivity : Activity(), Host {
 
     private fun writeWav(uri: Uri) {
         toast("Making the audio file…")
-        val copy = Song().also { System.arraycopy(song.d, 0, it.d, 0, Song.SIZE) }
+        val make = tracker.wavMaker()
         val app = applicationContext
         thread {
             val tmp = File(cacheDir, "export.wav")
             val message = try {
-                Wav.write(copy, tmp)
+                make(tmp)
                 app.contentResolver.openOutputStream(uri, "wt")!!.use { o: OutputStream -> tmp.inputStream().use { it.copyTo(o) } }
                 "Audio file saved"
             } catch (e: Exception) { "Couldn't make the audio file: ${e.message}" }

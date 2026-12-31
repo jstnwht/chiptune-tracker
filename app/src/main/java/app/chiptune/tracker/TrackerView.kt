@@ -18,9 +18,19 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /** Shows the tracker's picture with a game pad around it, and turns touches into buttons. */
-class TrackerView(context: Context, private val tracker: Tracker, private val playing: () -> Boolean) : View(context) {
-    private val pixels = Pixels()
-    private val bitmap = Bitmap.createBitmap(Pixels.W, Pixels.H, Bitmap.Config.ARGB_8888)
+class TrackerView(context: Context, deck: Deck, private val playing: () -> Boolean) : View(context) {
+    private var pixels = Pixels(deck.picW, deck.picH)
+    private var bitmap = Bitmap.createBitmap(deck.picW, deck.picH, Bitmap.Config.ARGB_8888)
+
+    /** The tracker on the screen. */
+    var tracker: Deck = deck
+        set(v) {
+            cancelAll()
+            field = v
+            pixels = Pixels(v.picW, v.picH)
+            bitmap = Bitmap.createBitmap(v.picW, v.picH, Bitmap.Config.ARGB_8888)
+            place(width, height)
+        }
     private val paint = Paint()
     private val round = Paint(Paint.ANTI_ALIAS_FLAG)
     private val handler = Handler(Looper.getMainLooper())
@@ -79,17 +89,18 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
         val w = width - l - inset.right; val h = height - t - inset.bottom
         if (h > w) {
             // Upright: picture on top, pad below. The pad always gets at least 40% of the height.
-            val s = fit(min(w / Pixels.W, h * 0.6f / Pixels.H))
-            val lw = Pixels.W * s; val lh = Pixels.H * s
+            val s = fit(min(w / tracker.picW, h * 0.6f / tracker.picH))
+            val lw = tracker.picW * s; val lh = tracker.picH * s
             val gap = min(w * 0.02f, (w - lw) / 2 + 1)
             lcd.set(l + (w - lw) / 2, t + gap, l + (w + lw) / 2, t + gap + lh)
             val top = lcd.bottom + w * 0.025f
             val room = t + h - top
             val tabH = min(room * 0.12f, w * 0.095f)
             val m = w * 0.02f
-            val tw = (w - m * 2) / 5
-            for (i in 0..9) {
-                val x = l + m + (i % 5) * tw; val y = top + (i / 5) * tabH
+            val cols = tracker.tabs.size / 2
+            val tw = (w - m * 2) / cols
+            for (i in tracker.tabs.indices) {
+                val x = l + m + (i % cols) * tw; val y = top + (i / cols) * tabH
                 tabs[i].set(x + 4, y + 4, x + tw - 4, y + tabH - 4)
             }
             val padTop = top + tabH * 2
@@ -108,15 +119,16 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
             pill(undo, l + w * 0.145f, y, w * 0.19f, small * 0.82f)
         } else {
             // Sideways: picture in the middle, pad on the left, buttons on the right.
-            val s = fit(min(h / Pixels.H, w * 0.5f / Pixels.W))
-            val lw = Pixels.W * s; val lh = Pixels.H * s
+            val s = fit(min(h / tracker.picH, w * 0.5f / tracker.picW))
+            val lw = tracker.picW * s; val lh = tracker.picH * s
             lcd.set(l + (w - lw) / 2, t + (h - lh) / 2, l + (w + lw) / 2, t + (h + lh) / 2)
             val side = (w - lw) / 2
             val m = side * 0.03f
-            val tw = (side - m * 2) / 5
+            val cols = tracker.tabs.size / 2
+            val tw = (side - m * 2) / cols
             val tabH = h * 0.12f
-            for (i in 0..9) {
-                val x = (if (i < 5) l else lcd.right) + m + (i % 5) * tw
+            for (i in tracker.tabs.indices) {
+                val x = (if (i < cols) l else lcd.right) + m + (i % cols) * tw
                 tabs[i].set(x + 3, t + h * 0.02f, x + tw - 3, t + h * 0.02f + tabH)
             }
             padR = min(side * 0.42f, h * 0.28f)
@@ -135,7 +147,7 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
 
     /** Where the controls are, for tests. */
     internal fun spots(): Map<String, Pair<Float, Float>> =
-        (tabs.mapIndexed { i, r -> Screen.entries[i].tab to r } + listOf("A" to aBtn, "B" to bBtn, "SELECT" to select, "START" to start))
+        (tracker.tabs.mapIndexed { i, s -> s to tabs[i] } + listOf("A" to aBtn, "B" to bBtn, "SELECT" to select, "START" to start))
             .associate { (n, r) -> n to (r.centerX() to r.centerY()) } + ("PAD" to (padX - padR * 0.7f to padY))
 
     /** Whole-number scaling keeps every pixel the same size, unless it would waste much room. */
@@ -146,20 +158,20 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
     // ---- drawing ------------------------------------------------------------------------
 
     override fun onDraw(c: Canvas) {
-        val t = Tracker.THEMES[tracker.theme]
+        val t = tracker.colors
         c.drawColor(t.body)
         tracker.draw(pixels)
-        bitmap.setPixels(pixels.px, 0, Pixels.W, 0, 0, Pixels.W, Pixels.H)
+        bitmap.setPixels(pixels.px, 0, tracker.picW, 0, 0, tracker.picW, tracker.picH)
         round.color = t.bg
         val e = lcd.width() * 0.012f
         c.drawRoundRect(lcd.left - e, lcd.top - e, lcd.right + e, lcd.bottom + e, e * 1.5f, e * 1.5f, round)
         c.drawBitmap(bitmap, null, lcd, paint)
 
-        for (i in 0..9) {
-            val on = tracker.screen.ordinal == i
+        for (i in tracker.tabs.indices) {
+            val on = tracker.tab == i
             round.color = if (on) t.accent else t.bg
             c.drawRoundRect(tabs[i], 10f, 10f, round)
-            label(c, Screen.entries[i].tab, tabs[i], if (on) t.bg else t.fg, 0.62f)
+            label(c, tracker.tabs[i], tabs[i], if (on) t.bg else t.fg, 0.62f)
         }
 
         // Direction pad
@@ -225,8 +237,8 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
         return true
     }
 
-    private fun lx(x: Float) = ((x - lcd.left) / lcd.width() * Pixels.W).toInt()
-    private fun ly(y: Float) = ((y - lcd.top) / lcd.height() * Pixels.H).toInt()
+    private fun lx(x: Float) = ((x - lcd.left) / lcd.width() * tracker.picW).toInt()
+    private fun ly(y: Float) = ((y - lcd.top) / lcd.height() * tracker.picH).toInt()
 
     private fun down(id: Int, x: Float, y: Float) {
         val f = Finger(Role.NONE)
@@ -244,10 +256,10 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
             if (c >= 0) hold(f) { tracker.solo(c) }
             return
         }
-        for (t in 0..9) if (tabs[t].contains(x, y)) {
+        for (t in tracker.tabs.indices) if (tabs[t].contains(x, y)) {
             // Works whatever else is held, and lets go of it, so that nothing carries over to the new screen.
             cancelAll()
-            tracker.goTo(Screen.entries[t]); buzz()
+            tracker.goToTab(t); buzz()
             return
         }
         if (undo.contains(x, y)) {
@@ -278,7 +290,7 @@ class TrackerView(context: Context, private val tracker: Tracker, private val pl
             }
             Role.WAVE -> tracker.drawWave(lx(x), ly(y), false)
             Role.LCD -> {
-                val row = lcd.height() / 20
+                val row = lcd.height() * tracker.rowHeight / tracker.picH
                 if (!f.moved && abs(y - f.y0) + abs(x - f.x0) > row * 0.8f) { f.moved = true; f.long?.let(handler::removeCallbacks) }
                 if (f.moved && tracker.canScroll) {
                     val n = ((f.y0 - y) / row).toInt()

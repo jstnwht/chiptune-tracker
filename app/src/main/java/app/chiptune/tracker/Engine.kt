@@ -13,11 +13,12 @@ import kotlin.math.sin
  * and runs in plain unit tests. [render] is called from one thread only; other threads talk to it
  * with [post].
  */
-class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime()) {
+class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime()) : Sound {
     enum class Mode { STOP, SONG, CHAIN, PHRASE }
 
     val voices = Array(4) { Voice(it) }
     @Volatile var mode = Mode.STOP; private set
+    override val playing get() = mode != Mode.STOP
     /** True once every playing channel has wrapped around, which marks the end of a song. */
     @Volatile var finished = false; private set
     val mute = BooleanArray(4)
@@ -79,7 +80,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         v.phrase = phrase; v.chainTsp = transpose; v.playing = true
     }
 
-    fun stop() = post { halt() }
+    override fun stop() = post { halt() }
 
     private fun begin(m: Mode) {
         halt()
@@ -119,7 +120,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
     // ---- audio --------------------------------------------------------------------------
 
     /** Fills [out] with [frames] interleaved stereo frames. */
-    fun render(out: ShortArray, frames: Int) {
+    override fun render(out: ShortArray, frames: Int) {
         while (true) (events.poll() ?: break)()
         var i = 0
         while (i < frames) {

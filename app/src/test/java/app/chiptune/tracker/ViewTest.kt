@@ -22,8 +22,8 @@ class ViewTest {
     private val engine = Engine(song, 48000, 1)
     private val tracker = Tracker(song, engine, FakeHost())
 
-    private fun view(w: Int, h: Int) = TrackerView(Robolectric.buildActivity(android.app.Activity::class.java).create().get(), tracker) {
-        engine.mode != Engine.Mode.STOP
+    private fun view(w: Int, h: Int, deck: Deck = tracker) = TrackerView(Robolectric.buildActivity(android.app.Activity::class.java).create().get(), deck) {
+        deck.sound.playing
     }.also {
         it.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
         it.layout(0, 0, w, h)
@@ -56,6 +56,39 @@ class ViewTest {
         tracker.goTo(Screen.PHRASE); shot(v, "silent"); tracker.goTo(Screen.INSTR); shot(v, "instr_wave"); song[bass] = Song.T_WAVE
         tracker.goTo(Screen.PHRASE)
         shot(view(2400, 1080), "wide"); shot(view(1080, 1920), "short"); shot(view(1600, 2560), "tablet"); shot(view(480, 800), "tiny")
+    }
+
+    @Test fun nesPictures() {
+        val s = NesSong().also { NesDemo.fill(it) }; val e = NesEngine(s, 48000); val t = NesTracker(s, e, FakeHost()); val v = view(1080, 2400, t)
+        shot(v, "nes_open")
+        for (chip in 0..1) {
+            s[NesSong.VRC6] = chip
+            t.goTo(NesTracker.Page.PATTERN); t.press(Btn.SELECT); t.press(Btn.START); t.releaseAll(); e.render(ShortArray(48000 * 18), 48000 * 9)
+            shot(v, "nes_play$chip")
+            for (p in NesTracker.Page.entries.drop(1)) { t.goTo(p); shot(v, "nes_${p.tab.lowercase()}$chip") }
+            e.stop(); e.render(ShortArray(960), 480)
+        }
+        repeat(6) { t.tap(80, 100); shot(v, "nes_help${it + 2}") }
+        t.goTo(NesTracker.Page.PATTERN); t.theme = 1; shot(view(2400, 1080, t), "nes_wide"); t.theme = 2; shot(view(480, 800, t), "nes_tiny"); t.theme = 3; shot(v, "nes_dusk")
+        // Tabs and touches land on the right screen and note.
+        for (p in NesTracker.Page.entries) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.page) }
+    }
+
+    /** From one system to the other and back, keeping both songs, and an old song file is brought up to date. */
+    @Test fun changingSystemsKeepsBothSongs() {
+        val old = java.io.ByteArrayOutputStream().also { o -> o.write("CHIPTRK1".toByteArray()); java.util.zip.DeflaterOutputStream(o).use { it.write(song.d) } }.toByteArray()
+        val nes = NesSong().also { NesDemo.fill(it); it.name = "MINE" }.toBytes()
+        val c = Robolectric.buildActivity(MainActivity::class.java).create(); val app = c.get()
+        val f = File(app.filesDir, "songs/OLD+ONE.chip").apply { parentFile!!.mkdirs(); writeBytes(old) }
+        c.destroy()
+        val d = Robolectric.buildActivity(MainActivity::class.java).setup(); val again = d.get()
+        assertEquals("CHIPTRK2", String(f.readBytes(), 0, 8)); assertArrayEquals(song.toBytes(), again.loadSong("OLD ONE"))
+        assertTrue(again.openElsewhere(nes)); assertFalse(again.openElsewhere(nes)); assertFalse(again.openElsewhere(byteArrayOf(1, 2, 3)))
+        d.pause().stop()
+        assertEquals(Chip.NES, Chip.systemOf(File(again.filesDir, "current-nes.chip").readBytes())); assertEquals(Chip.GAME_BOY, Chip.systemOf(File(again.filesDir, "current.chip").readBytes()))
+        d.start().resume().pause().stop().destroy()
+        val e = Robolectric.buildActivity(MainActivity::class.java).setup()       // comes back on the NES, with the song
+        assertFalse(e.get().openElsewhere(nes)); assertTrue(e.get().openElsewhere(old)); e.pause().stop().destroy()
     }
 
     @Test fun touchButtonsAndCells() {

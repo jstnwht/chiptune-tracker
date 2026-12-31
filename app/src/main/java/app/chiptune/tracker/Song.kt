@@ -1,10 +1,5 @@
 package app.chiptune.tracker
 
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterInputStream
-
 /**
  * A whole song in one flat byte array. Every editable value on every screen is one byte at a
  * known address, which keeps undo, copy/paste and saving trivial, and lets the audio thread
@@ -134,23 +129,11 @@ class Song {
 
     // ---- file format --------------------------------------------------------------------
 
-    fun toBytes(): ByteArray {
-        val o = ByteArrayOutputStream()
-        o.write(MAGIC)
-        DeflaterOutputStream(o).use { it.write(d) }
-        return o.toByteArray()
-    }
+    fun toBytes() = Chip.write(Chip.GAME_BOY, d)
 
     /** Returns false, leaving the song untouched, when [b] is not a valid song file. */
     fun fromBytes(b: ByteArray): Boolean {
-        if (b.size < MAGIC.size || !b.copyOf(MAGIC.size).contentEquals(MAGIC)) return false
-        val buf = ByteArray(SIZE)
-        try {
-            InflaterInputStream(ByteArrayInputStream(b, MAGIC.size, b.size - MAGIC.size)).use {
-                var n = 0
-                while (n < SIZE) { val r = it.read(buf, n, SIZE - n); if (r < 0) return false; n += r }
-            }
-        } catch (e: java.io.IOException) { return false }
+        val buf = Chip.read(b, Chip.GAME_BOY, SIZE) ?: return false
         sanitize(buf)
         System.arraycopy(buf, 0, d, 0, SIZE)
         return true
@@ -178,7 +161,6 @@ class Song {
     }
 
     companion object {
-        private val MAGIC = "CHIPTRK1".toByteArray()
         const val NONE = 0xFF
         const val NOTE_MAX = 108
 
