@@ -291,7 +291,7 @@ class TrackerView(context: Context, deck: Deck, private val playing: () -> Boole
             Role.WAVE -> tracker.drawWave(lx(x), ly(y), false)
             Role.LCD -> {
                 val row = lcd.height() * tracker.rowHeight / tracker.picH
-                if (!f.moved && abs(y - f.y0) + abs(x - f.x0) > row * 0.8f) { f.moved = true; f.side = abs(x - f.x0) > abs(y - f.y0); f.long?.let(handler::removeCallbacks) }
+                if (!f.moved && abs(y - f.y0) + abs(x - f.x0) > row * 0.8f) { f.moved = true; f.side = tracker.canScrollSide && abs(x - f.x0) > abs(y - f.y0); f.long?.let(handler::removeCallbacks) }
                 if (f.moved && f.side) {
                     val n = ((f.x0 - x) / (lcd.width() * Deck.COLUMN / tracker.picW)).toInt()
                     if (n != f.cols) { tracker.scrollSide(n - f.cols); f.cols = n }

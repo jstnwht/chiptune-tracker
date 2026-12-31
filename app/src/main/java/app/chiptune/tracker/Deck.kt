@@ -46,6 +46,7 @@ interface Deck {
     fun scrollBy(rows: Int)
     /** The same to the side, in columns of [COLUMN] pixels. */
     fun scrollSide(cols: Int) {}
+    val canScrollSide: Boolean get() = false
     fun inWave(x: Int, y: Int): Boolean
     fun drawWave(x: Int, y: Int, start: Boolean)
     fun endWave()

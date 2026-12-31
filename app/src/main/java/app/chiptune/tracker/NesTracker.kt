@@ -653,6 +653,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         if (page != Page.HELP && page != Page.DRAW && x >= 15 * 8 && y in 30 until 130) sideFirst() + (y - 30) / 20 else -1
 
     override val canScroll get() = page != Page.DRAW && page != Page.HELP
+    override val canScrollSide get() = page == Page.SONG || page == Page.PATTERN
     override val rowHeight get() = Pixels.CH
 
     override fun scrollBy(rows: Int) {
