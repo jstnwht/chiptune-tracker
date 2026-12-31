@@ -80,7 +80,11 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     // ================================ buttons ============================================
 
+    /** Whether B went down by itself. In the list it does something when it is let go, as B with a direction moves. */
+    private var onlyB = false
+
     override fun press(b: Btn, repeat: Boolean) {
+        onlyB = b == Btn.B && held.isEmpty()
         if (held.isEmpty()) before = song.moment()
         held.add(b)
         val sel = Btn.SELECT in held; val a = Btn.A in held; val bb = Btn.B in held
@@ -108,7 +112,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 else -> { markRow = -1; activate() }
             }
             Btn.B -> if (!repeat) when {
-                page == Page.LIST -> if (a) clearSpare() else if (!sel) takeNumber()
+                page == Page.LIST -> if (a) clearSpare()
                 sel -> mark()
                 a -> cut()
                 markRow >= 0 -> { copy(); say("COPIED") }
@@ -121,6 +125,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     override fun release(b: Btn) {
         held.remove(b)
+        if (onlyB && b == Btn.B && page == Page.LIST) takeNumber()
+        onlyB = false
         if (b == Btn.A) quiet()
         if (held.isEmpty()) commit()
     }

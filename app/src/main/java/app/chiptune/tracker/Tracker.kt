@@ -122,7 +122,11 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     // ================================ input ==============================================
 
+    /** Whether B went down by itself. In the list it does something when it is let go, as B with a direction moves. */
+    private var onlyB = false
+
     override fun press(b: Btn, repeat: Boolean) {
+        onlyB = b == Btn.B && held.isEmpty()
         if (held.isEmpty()) before = song.moment()
         held.add(b)
         val sel = Btn.SELECT in held; val a = Btn.A in held; val bb = Btn.B in held
@@ -147,7 +151,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
                 else -> { endMark(); activate() }
             }
             Btn.B -> if (!repeat) when {
-                screen == Screen.LIST -> if (a) clearSpare() else if (!sel) takeNumber()
+                screen == Screen.LIST -> if (a) clearSpare()
                 sel -> mark()
                 a -> cut()
                 markRow >= 0 -> { copy(); endMark(); say("COPIED") }
@@ -160,6 +164,8 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
 
     override fun release(b: Btn) {
         held.remove(b)
+        if (onlyB && b == Btn.B && screen == Screen.LIST) takeNumber()
+        onlyB = false
         if (b == Btn.A && previewing >= 0) { engine.previewOff(previewing); previewing = -1 }
         if (held.isEmpty()) commit()
     }

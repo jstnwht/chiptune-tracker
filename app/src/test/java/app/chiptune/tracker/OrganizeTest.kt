@@ -77,6 +77,11 @@ class OrganizeTest {
         now += 3000; val note = song[Song.PHRASE + parts[1].number * 64]; tap(Btn.B, Btn.A); assertEquals(0, song[Song.PHRASE + parts[1].number * 64]); if (note != 0) t.undo()
         assertTrue(t.back()); assertEquals(Screen.LIST, t.screen)
         tap(Btn.START); engine.render(ShortArray(960), 480); assertTrue(engine.playing); tap(Btn.START)
+        // The number that B took goes into a chain, and B with a direction takes none.
+        t.goTo(Screen.LIST); tap(Btn.B); tap(Btn.B, Btn.DOWN)
+        t.goTo(Screen.CHAIN); val free = Song.CHAIN + song[Song.SONG] * 32 + song.steps(song[Song.SONG]).size * 2
+        for (i in 0..16) if (song[free] == NONE) { tap(Btn.DOWN); tap(Btn.SELECT, Btn.A) }
+        assertEquals(parts[1].number, song[free]); repeat(20) { t.undo() }
         // One that the song doesn't play is on the last page, and only there it can be emptied.
         song[Song.PHRASE + 500 * 64] = 40
         t.goTo(Screen.SONG); touch(140, list); tap(Btn.B, Btn.A); assertEquals(parts.size, song.parts(0).size)
