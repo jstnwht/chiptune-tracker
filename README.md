@@ -1,13 +1,15 @@
 # Chiptune Tracker
 
-Two music trackers for Android in one app, each with its own sound engine and screens:
+Three music trackers for Android in one app, each with its own sound engine and screens:
 
 - **Game Boy**, which works like LSDj: two square wave channels, a wave channel for synths, drawn waves and drum
   samples, and a noise channel
 - **NES**, which works like FamiTracker: two pulses, triangle, noise and samples, plus the three channels of the
   VRC6 cartridge chip when you turn them on
+- **Sega Genesis**, which works like the Game Boy one: six FM channels, the last of which can play drum samples, three
+  squares and noise
 
-To change between them, open PROJ, move to SYSTEM and press A. Each one keeps its own song open. Both use a direction
+To change between them, open PROJ, move to SYSTEM and press A. Each one keeps its own song open. All use a direction
 pad and two buttons.
 
 - 16 built-in drum samples, and waves you can draw with a finger
@@ -78,7 +80,51 @@ These are only on the NES:
 
 The Game Boy's A, G, M and O have no NES version: there are no tables or grooves, and the NES sound is mono.
 
-Everything from here on is about the Game Boy tracker. The buttons do the same in both.
+## The Genesis tracker
+
+Songs, chains, phrases, tables and grooves work as in the Game Boy tracker, described below. SONG has ten columns: go right,
+or drag sideways, for the ones after the fourth.
+
+| Channel | Sound |
+| --- | --- |
+| FM1 to FM5 | FM: basses, bells, brass, strings, guitars, electric pianos |
+| FM6 | FM, or a KIT instrument with 16 drum samples |
+| SQ1, SQ2, SQ3 | Square waves. A-2 is the lowest note that the chip can play |
+| NOI | Noise, white or metallic |
+
+**Start from a preset.** On INST, LOAD> has 29 sounds: basses, leads, keys, bells, FM drums, squares, hats and more.
+Loading one sets the values on the screen, so you can see how it is made and change it.
+
+**How FM works.** A sound has four operators, each a sine wave with its own volume, pitch and envelope. ALGO picks how they
+are connected. The lit ones are heard. The others shape them: the louder a shaper is, the brighter the sound.
+
+- On SYNT all four stand side by side. TONE moves every shaper at once, from dark to bright, and is the easiest change to
+  make. LEVEL is the volume of an operator, MULT its pitch as a multiple of the note, and TUNE puts it slightly off.
+  ATTK, DECAY, HOLD, FADE and REL are the envelope. KEY makes high notes shorter, TREM follows the LFO's tremolo, and LOOP
+  repeats the envelope in the chip's eight ways.
+- On DRAW, drag the corners of an operator's envelope with a finger. Tap the small ones for another operator.
+
+**Noise.** On INST, PITCH says where noise gets its pitch. With NOTE it plays your notes and borrows the pitch of SQ3, which
+rests meanwhile. STEPS uses the chip's own three pitches, and SQ3 follows what SQ3 plays.
+
+**Sound.** On PROJ, SOUND is MODEL for the soft output of the first Genesis, or CHIPS for the bare chips. LFO is the speed of
+the wobble that LFO.VB and LFO.TR on INST use. The chip has one for all channels.
+
+A, B, C, D, E, F, G, H, K, L, O, P, R, T, V and Z do what the [list below](#commands) says. O works on the FM channels, as
+the squares and the noise are always in the middle. M and S have no Genesis version. W picks the FM algorithm, 0-7, and on
+noise 1 is metallic. These are only on the Genesis, except Y, which the NES has too:
+
+| | Command | Value |
+| --- | --- | --- |
+| I | Level | Operator X, 1-4, gets level Y. F is the loudest |
+| Q | Multiple | Operator X, 1-4, gets multiple Y |
+| U | Tone | 01-7F brighter, 80-FF darker |
+| X | Feedback | 0-7, rougher with each step |
+| J | LFO depth | X tremolo 0-3, Y vibrato 0-7 |
+| N | LFO speed | 1-8, 0 turns it off |
+| Y | Sample speed | 0F is the fastest |
+
+Everything from here on is about the Game Boy tracker. The buttons do the same in all three.
 
 ## Your first song
 
@@ -232,10 +278,12 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
 
 | File | What is in it |
 | --- | --- |
-| `Song.kt`, `NesSong.kt` | Song data |
-| `Chip.kt` | The `.chip` file format, shared by both systems. Older files are updated when the app starts |
+| `Song.kt`, `NesSong.kt`, `GenSong.kt` | Song data |
+| `Chip.kt` | The `.chip` file format, shared by all systems. Older files are updated when the app starts |
 | `Deck.kt` | What a tracker needs to be part of the app |
 | `NesEngine.kt`, `NesTracker.kt`, `NesDemo.kt` | The NES sound chips, screens, instruments and demo song |
+| `Ym2612.kt`, `GenEngine.kt` | The Genesis sound chips and their sequencer |
+| `GenTracker.kt`, `GenPreset.kt`, `GenDemo.kt` | The Genesis screens, presets and demo song |
 | `Engine.kt`, `Synth.kt` | Sequencer, sound channels, wave synth and drum sounds |
 | `Tracker.kt`, `Pixels.kt` | Screens, editing and drawing |
 | `TrackerView.kt`, `MainActivity.kt`, `Audio.kt` | Touch controls, files and sound output on Android |
@@ -261,9 +309,14 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   [SameBoy](https://github.com/LIJI32/SameBoy) and [NSFPlay](https://github.com/bbbradsmith/nsfplay), was used to measure
   how close the sound is. None of their code is in the app. The level of the NES triangle, noise and samples follows
   NSFPlay's measurements.
+- The Genesis's FM chip, a YM2612, follows [ymfm](https://github.com/aaronsgiles/ymfm) by Aaron Giles, rewritten in Kotlin
+  from the copy in [Furnace](https://github.com/tildearrow/furnace), which was the reference for how trackers drive the
+  console. [Nuked-OPN2](https://github.com/nukeykt/Nuked-OPN2) by Alexey Khokholov, which copies the chip's circuits, was the
+  check: its output is in the tests, and two of its timing details are in the code. The page on the
+  [SN76489](https://www.smspower.org/Development/SN76489) at SMS Power was the reference for the squares and noise.
 - The 5x7 letters are the classic font from the
   [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library) (BSD license).
-- "First Light" and "Lantern Run", the demo songs in the app, are original.
+- "First Light", "Lantern Run" and "Neon Causeway", the demo songs in the app, are original.
 - The waves of the TALK preset come from jstnwht's own singing. [ONNX Runtime](https://onnxruntime.ai/) with the
   KUIELab MDX-Net models and [librosa](https://librosa.org/) helped measure it.
 - Made with [Kotlin](https://kotlinlang.org/) and the Android SDK, and tested with
@@ -283,5 +336,6 @@ These parts come from others and keep their own licenses:
   2-Clause: `licenses/Adafruit-GFX-BSD-2-Clause.txt`
 - The vibrato depths in `NesEngine.kt` are from FamiTracker, Copyright (C) 2005-2014 Jonathan Liss, GNU General Public
   License, version 2 or later
+- `Ym2612.kt` is based on ymfm, Copyright (c) 2021 Aaron Giles, BSD 3-Clause: `licenses/ymfm-BSD-3-Clause.txt`
 - The APK contains the Kotlin standard library, Copyright JetBrains s.r.o. and Kotlin contributors, Apache 2.0:
   `licenses/Kotlin-Apache-2.0.txt`

@@ -215,7 +215,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                     theme = (theme + x + up).mod(Tracker.THEMES.size); host.themeChanged() })),
                 act(9, "HELP", "A: OPEN") { goTo(Page.HELP) },
                 act(11, "LICENSES", "A: SHOW") { host.showLicenses() },
-                act(13, "SYSTEM: NES", "A: CHANGE TO GB...") { host.pickSystem() },
+                act(13, "SYSTEM: NES", "A: CHANGE") { host.pickSystem() },
             )
         }
         Page.FILES -> listOf(

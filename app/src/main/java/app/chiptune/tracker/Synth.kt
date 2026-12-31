@@ -80,18 +80,20 @@ object Kit {
 
     val samples: Array<FloatArray> by lazy { Array(16) { make(it) } }
 
-    private fun make(n: Int): FloatArray {
+    /** Drum [n] at another sample rate, in [levels] steps. */
+    fun make(n: Int, rate: Double = RATE, levels: Int = 15): FloatArray {
         val len = doubleArrayOf(.28, .4, .2, .28, .05, .3, .7, .22, .3, .26, .22, .05, .25, .09, .2, .1)[n]
+        val half = levels / 2.0
         val rnd = java.util.Random(n * 77L + 5)
-        val out = FloatArray((len * RATE).toInt())
+        val out = FloatArray((len * rate).toInt())
         var ph = 0.0; var ph2 = 0.0; var last = 0.0; var hp = 0.0
         for (i in out.indices) {
-            val t = i / RATE
+            val t = i / rate
             val white = rnd.nextDouble() * 2 - 1
             hp = 0.6 * hp + (white - last) * 0.6; last = white
-            fun osc(f: Double): Double { ph += f / RATE; return sin(2 * PI * ph) }
+            fun osc(f: Double): Double { ph += f / rate; return sin(2 * PI * ph) }
             fun sq(f: Double, g: Double): Double {
-                ph += f / RATE; ph2 += g / RATE
+                ph += f / rate; ph2 += g / rate
                 return (if (ph % 1 < .5) .5 else -.5) + (if (ph2 % 1 < .5) .5 else -.5)
             }
             var v = when (n) {
@@ -111,7 +113,7 @@ object Kit {
                 else -> sq(880 + 4000 * t, 1320.0) * exp(-t * 26)
             }
             v *= (1 - t / len).coerceAtMost(.1) * 10
-            out[i] = (((v.coerceIn(-1.0, 1.0) * 7.5 + 7.5).roundToInt() - 7.5) / 7.5).toFloat()
+            out[i] = (((v.coerceIn(-1.0, 1.0) * half + half).roundToInt() - half) / half).toFloat()
         }
         return out
     }

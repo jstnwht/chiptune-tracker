@@ -53,13 +53,15 @@ class MainActivity : Activity(), Host {
         }
         upgradeSongs()
         audio = AudioOut(this)
-        val song = Song(); val nes = NesSong()
+        val song = Song(); val nes = NesSong(); val gen = GenSong()
         fun kept(name: String, open: (ByteArray) -> Boolean) = read(File(filesDir, name))?.let(open) ?: false
         if (!kept("current.chip", song::fromBytes)) Demo.fill(song)
         if (!kept("current-nes.chip", nes::fromBytes)) NesDemo.fill(nes)
+        if (!kept("current-genesis.chip", gen::fromBytes)) GenDemo.fill(gen)
         systems = listOf(
             Console("Game Boy", Chip.GAME_BOY, "current.chip", "", Tracker(song, Engine(song, audio.rate), this)),
             Console("NES", Chip.NES, "current-nes.chip", "-nes", NesTracker(nes, NesEngine(nes, audio.rate), this)),
+            Console("Sega Genesis", Chip.GENESIS, "current-genesis.chip", "-genesis", GenTracker(gen, GenEngine(gen, audio.rate), this)),
         )
         for (s in systems) {
             s.deck.theme = prefs.getInt("theme" + s.pref, prefs.getInt("theme", 0)).coerceIn(0, Tracker.THEMES.size - 1)

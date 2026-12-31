@@ -12,6 +12,7 @@ import java.util.zip.InflaterInputStream
 object Chip {
     const val GAME_BOY = 1
     const val NES = 2
+    const val GENESIS = 3
     private val MAGIC = "CHIPTRK2".toByteArray()
     private val OLD = "CHIPTRK1".toByteArray()
 

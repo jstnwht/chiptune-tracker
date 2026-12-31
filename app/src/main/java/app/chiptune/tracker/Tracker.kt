@@ -360,7 +360,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         listOf(Cell(1, 8, Kind.ACTION, text = "HELP: CONTROLS", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP) })),
         listOf(Cell(1, 9, Kind.ACTION, text = "HELP: WAVES", w = 14, help = "A: OPEN", action = { goTo(Screen.HELP); helpPage = WAVE_HELP })),
         listOf(Cell(1, 11, Kind.ACTION, text = "LICENSES", w = 14, help = "A: SHOW", action = { host.showLicenses() })),
-        listOf(Cell(1, 13, Kind.ACTION, text = "SYSTEM: GB", w = 14, help = "A: CHANGE TO NES...", action = { host.pickSystem() })),
+        listOf(Cell(1, 13, Kind.ACTION, text = "SYSTEM: GB", w = 14, help = "A: CHANGE", action = { host.pickSystem() })),
     )
 
     private fun fileCells(): List<List<Cell>> {
