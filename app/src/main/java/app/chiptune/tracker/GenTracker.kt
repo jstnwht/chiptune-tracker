@@ -176,11 +176,11 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         Page.SONG -> List(4) { Cell(3 + it * 3, 2 + r - songTop, Kind.CHAIN, S.SONG + r * S.CHANNELS + it + left, help = "CHAIN") }
         Page.CHAIN -> {
             val a = S.CHAIN + (chain * 16 + r) * 2
-            listOf(Cell(3, 2 + r, Kind.PHRASE, a, help = "PHRASE"),
+            listOf(Cell(3, 2 + r, Kind.PHRASE, a, w = if (song.step(a) > 255) 3 else 2, help = "PHRASE"),
                 Cell(7, 2 + r, Kind.HEX, a + 1, help = "TRANSPOSE SEMITONES"))
         }
         Page.PHRASE -> {
-            val a = S.PHRASE + (phrase * 16 + r) * 4
+            val a = S.phrase(phrase, r)
             listOf(Cell(2, 2 + r, Kind.NOTE, a, w = 3, help = "NOTE"),
                 Cell(6, 2 + r, Kind.INSTR, a + 1, help = "INSTRUMENT"),
                 Cell(9, 2 + r, Kind.CMD, a + 2, w = 1), Cell(11, 2 + r, Kind.HEX, a + 3))
@@ -195,6 +195,10 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         Page.GROOVE -> listOf(Cell(4, 2 + r, Kind.HEX, S.GROOVE + groove * 16 + r, help = "TICKS PER ROW, 0=END"))
         else -> emptyList()
     }
+
+    /** What a cell holds. A phrase number can have three digits, so it is more than the one byte at its address. */
+    private fun at(c: Cell) = if (c.kind == Kind.PHRASE) song.step(c.addr) else song[c.addr]
+    private fun put(c: Cell, v: Int) = if (c.kind == Kind.PHRASE) song.setStep(c.addr, v) else song[c.addr] = v
 
     private val isGrid get() = screen == Page.SONG || screen == Page.CHAIN || screen == Page.PHRASE ||
         screen == Page.TABLE || screen == Page.GROOVE
@@ -432,7 +436,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         currentFile = ""
         songRow = 0; songTop = 0; ch = 0; left = 0
         chain = song[S.SONG].let { if (it == NONE) 0 else it }
-        phrase = song[S.CHAIN + chain * 32].let { if (it == NONE) 0 else it }
+        phrase = song.step(S.CHAIN + chain * 32).let { if (it == NONE) 0 else it }
         instr = 0; table = 0; oper = 0; groove = 0
         lastChain = chain; lastPhrase = phrase; lastInstr.fill(-1)
         screen = Page.SONG
@@ -455,7 +459,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         visited += screen
         if (visited.size > 20) visited.removeAt(0)
         val c = cursorCell()
-        val v = if (c != null && c.addr >= 0) song[c.addr] else NONE
+        val v = if (c != null && c.addr >= 0) at(c) else NONE
         // Moving to the right follows whatever is under the cursor.
         when {
             screen == Page.SONG && (s == Page.CHAIN || s == Page.PHRASE) && v != NONE -> {
@@ -469,13 +473,13 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 instr = instrAtCursor()
             }
             screen == Page.PHRASE && s == Page.TABLE -> {
-                val a = S.PHRASE + (phrase * 16 + row) * 4
+                val a = S.phrase(phrase, row)
                 val t = song[S.INSTR + instrAtCursor() * S.ISIZE + S.I_TABLE]
                 if (song[a + 2] == GenCmd.id('A') && song[a + 3] < 32) table = song[a + 3]
                 else if (t != NONE) table = t
             }
             screen == Page.PHRASE && s == Page.GROOVE -> {
-                val a = S.PHRASE + (phrase * 16 + row) * 4
+                val a = S.phrase(phrase, row)
                 if (song[a + 2] == GenCmd.id('G')) groove = song[a + 3] and 31
             }
             screen == Page.INSTR && s == Page.TABLE ->
@@ -492,13 +496,13 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     }
 
     private fun phraseOfChain(r: Int) {
-        val p = song[S.CHAIN + (chain * 16 + r) * 2]
+        val p = song.step(S.CHAIN + (chain * 16 + r) * 2)
         if (p != NONE) { phrase = p; curRow[Page.CHAIN.ordinal] = r }
     }
 
     private fun instrAtCursor(): Int {
         for (r in curRow[Page.PHRASE.ordinal] downTo 0)
-            song[S.PHRASE + (phrase * 16 + r) * 4 + 1].let { if (it != NONE) return it }
+            song[S.phrase(phrase, r) + 1].let { if (it != NONE) return it }
         val fitting = (listOf(lastInstr[ch]) + (0..63)).firstOrNull { it >= 0 && S.plays(ch, song.instrType(it)) }
         return fitting ?: 0
     }
@@ -577,8 +581,8 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     }
 
     private fun isEmpty(c: Cell) = when (c.kind) {
-        Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> song[c.addr] == NONE
-        Kind.NOTE, Kind.CMD -> song[c.addr] == 0
+        Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> at(c) == NONE
+        Kind.NOTE, Kind.CMD -> at(c) == 0
         else -> false
     }
 
@@ -599,7 +603,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         else {
             remember(c)
             // An instrument number can be swapped for a new one without clearing it first.
-            if (c.kind == Kind.INSTR) { insertAddr = c.addr; insertTime = clock(); swapFrom = song[c.addr] }
+            if (c.kind == Kind.INSTR) { insertAddr = c.addr; insertTime = clock(); swapFrom = at(c) }
         }
         hear(c)
     }
@@ -635,13 +639,13 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
 
     private fun insert(c: Cell) {
         when (c.kind) {
-            Kind.CHAIN -> song[c.addr] = lastChain
-            Kind.PHRASE -> song[c.addr] = lastPhrase
-            Kind.INSTR -> song[c.addr] = fittingInstr()
-            Kind.TABLEREF -> song[c.addr] = lastTable
-            Kind.CMD -> { song[c.addr] = lastCmd; song[c.addr + 1] = lastVal[lastCmd] }
+            Kind.CHAIN -> put(c, lastChain)
+            Kind.PHRASE -> put(c, lastPhrase)
+            Kind.INSTR -> put(c, fittingInstr())
+            Kind.TABLEREF -> put(c, lastTable)
+            Kind.CMD -> { put(c, lastCmd); song[c.addr + 1] = lastVal[lastCmd] }
             Kind.NOTE -> {
-                song[c.addr] = lastNote
+                put(c, lastNote)
                 if (song[c.addr + 1] == NONE) song[c.addr + 1] = fittingInstr()
             }
             else -> {}
@@ -651,22 +655,22 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     /** A pressed twice: use the next free chain, phrase, instrument or table. */
     private fun insertNew(c: Cell) {
         val free = when (c.kind) {
-            Kind.CHAIN -> { song[c.addr] = NONE; song.freeChain() }
-            Kind.PHRASE -> { song[c.addr] = NONE; song.freePhrase() }
-            Kind.INSTR -> { song[c.addr] = NONE; song.freeInstr(swapFrom) }
-            Kind.TABLEREF -> { song[c.addr] = NONE; song.freeTable() }
+            Kind.CHAIN -> { put(c, NONE); song.freeChain() }
+            Kind.PHRASE -> { put(c, NONE); song.freePhrase() }
+            Kind.INSTR -> { put(c, NONE); song.freeInstr(swapFrom) }
+            Kind.TABLEREF -> { put(c, NONE); song.freeTable() }
             else -> return remember(c)
         }
-        if (free < 0) { if (swapFrom >= 0 && c.kind == Kind.INSTR) song[c.addr] = swapFrom; return say("NONE LEFT") }
+        if (free < 0) { if (swapFrom >= 0 && c.kind == Kind.INSTR) put(c, swapFrom); return say("NONE LEFT") }
         if (c.kind == Kind.INSTR) song.resetInstr(free, S.channelType(ch))
-        song[c.addr] = free
+        put(c, free)
         remember(c)
         say(if (c.kind == Kind.INSTR) "NEW ${TYPES[S.channelType(ch)]} INSTR ${hex(free)}" else "NEW " + hex(free))
     }
 
     private fun remember(c: Cell) {
         if (c.addr < 0) return
-        val v = song[c.addr]
+        val v = at(c)
         when (c.kind) {
             Kind.CHAIN -> if (v != NONE) lastChain = v
             Kind.PHRASE -> if (v != NONE) lastPhrase = v
@@ -690,30 +694,30 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         if (c.addr < 0) { c.onEdit?.invoke(if (dx != 0) dx else -dy); hear(c); return }
         if (isEmpty(c)) insert(c)
         else {
-            val v = song[c.addr]
+            val v = at(c)
             val big = when (c.kind) { Kind.NOTE -> 12; Kind.NUM, Kind.CHOICE, Kind.WAVE, Kind.CMD -> 1; else -> if (c.max == 31) 8 else 16 }
             val step = dx - dy * big
-            song[c.addr] = when (c.kind) {
+            put(c, when (c.kind) {
                 Kind.NOTE -> (v + step).let { if (it in 1..S.NOTE_MAX) it else v }
                 Kind.CHAIN -> (v + step).coerceIn(0, S.CHAINS - 1)
-                Kind.PHRASE -> (v + step).coerceIn(0, S.PHRASES - 1)
+                Kind.PHRASE -> S.nextPhrase(v, step)
                 Kind.INSTR -> stepInstr(v, step)
                 Kind.TABLEREF -> (v + step).let { if (it < 0) NONE else it.coerceAtMost(31) }
                 Kind.CMD -> (v + step).mod(GenCmd.LETTERS.length)
                 Kind.CHOICE -> (v + step).mod(c.max + 1)
                 Kind.NUM, Kind.WAVE -> (v + step).coerceIn(0, c.max)
                 else -> if (c.max == 255) (v + step) and 255 else (v + step).coerceIn(0, c.max)
-            }
-            if (c.kind == Kind.CMD) song[c.addr + 1] = lastVal[song[c.addr]]
+            })
+            if (c.kind == Kind.CMD) song[c.addr + 1] = lastVal[at(c)]
         }
-        c.onEdit?.invoke(song[c.addr])
+        c.onEdit?.invoke(at(c))
         remember(c)
         hear(c)
     }
 
     private fun hear(c: Cell) {
         if (engine.mode != Engine.Mode.STOP) return
-        val a = S.PHRASE + (phrase * 16 + row) * 4
+        val a = S.phrase(phrase, row)
         when {
             screen == Page.PHRASE && (c.kind == Kind.NOTE || c.kind == Kind.INSTR) && song[a] != 0 -> {
                 engine.preview(ch, song[a], instrAtCursor()); previewing = ch
@@ -750,7 +754,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     }
 
     private fun copy() {
-        clip = block().map { r -> r.map { it.kind to song[it.addr] } }
+        clip = block().map { r -> r.map { it.kind to at(it) } }
         if (markRow >= 0) { row = minOf(markRow, row); col = minOf(markCol, col) }
     }
 
@@ -776,14 +780,14 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
         for (r in cells) for (c in r) {
             // A single note goes together with its instrument, and a command with its value.
             if (!marked && c.kind == Kind.NOTE) {
-                clip = listOf(listOf(Kind.NOTE to song[c.addr], Kind.INSTR to song[c.addr + 1]))
+                clip = listOf(listOf(Kind.NOTE to at(c), Kind.INSTR to song[c.addr + 1]))
                 song[c.addr + 1] = NONE
             }
             if (!marked && c.kind == Kind.CMD) {
-                clip = listOf(listOf(Kind.CMD to song[c.addr], Kind.HEX to song[c.addr + 1]))
+                clip = listOf(listOf(Kind.CMD to at(c), Kind.HEX to song[c.addr + 1]))
                 song[c.addr + 1] = 0
             }
-            if (c.kind != Kind.CHOICE && c.kind != Kind.NUM) song[c.addr] = emptyValue(c.kind)
+            if (c.kind != Kind.CHOICE && c.kind != Kind.NUM) put(c, emptyValue(c.kind))
         }
         endMark()
         engine.previewOff(ch)
@@ -798,7 +802,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
             r.forEachIndexed { j, (kind, v) ->
                 val c = target.getOrNull(col + j)
                 if (c != null && c.kind == kind && c.addr >= 0) {
-                    song[c.addr] = v; pasted = true
+                    put(c, v); pasted = true
                 }
             }
         }
@@ -809,18 +813,19 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     private fun cloneUnderCursor() {
         val c = cursorCell() ?: return
         if (c.addr < 0 || isEmpty(c)) return
-        val from = song[c.addr]
+        val from = at(c)
         val (to, base, size) = when (c.kind) {
-            Kind.CHAIN -> Triple(song.freeChain(), S.CHAIN, 32)
+            Kind.CHAIN -> Triple(song.freeChain(), S.CHAIN, 32).also { (to) -> if (to >= 0) System.arraycopy(song.d, S.CHAIN_HIGH + from * 16, song.d, S.CHAIN_HIGH + to * 16, 16) }
             Kind.PHRASE -> Triple(song.freePhrase(), S.PHRASE, 64)
             Kind.INSTR -> Triple(song.freeInstr(), S.INSTR, S.ISIZE)
             Kind.TABLEREF -> Triple(song.freeTable(), S.TABLE, 96)
             else -> return say("CAN'T CLONE THIS")
         }
         if (to < 0) return say("NONE LEFT")
-        System.arraycopy(song.d, base + from * size, song.d, base + to * size, size)
+        if (c.kind == Kind.PHRASE) System.arraycopy(song.d, S.phrase(from), song.d, S.phrase(to), size)
+        else System.arraycopy(song.d, base + from * size, song.d, base + to * size, size)
         if (c.kind == Kind.INSTR) song.setInstrName(to, song.instrName(from))
-        song[c.addr] = to
+        put(c, to)
         remember(c)
         say("CLONED ${hex(from)} TO ${hex(to)}")
     }
@@ -835,7 +840,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 engine.playSong(songRow)
             }
             screen == Page.CHAIN -> {
-                if (song[S.CHAIN + chain * 32] == NONE) say("EMPTY CHAIN")
+                if (song.step(S.CHAIN + chain * 32) == NONE) say("EMPTY CHAIN")
                 engine.playChain(ch, chain)
             }
             else -> engine.playPhrase(ch, phrase, 0)
@@ -1050,7 +1055,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 when {
                     cursor -> p.text(c.col, y, s, t.bg, t.accent)
                     inMark -> p.text(c.col, y, s, t.bg, t.fg)
-                    else -> p.text(c.col, y, s, if (isEmpty(c) || c.kind == Kind.HEX && song[c.addr] == 0) t.dim else t.fg)
+                    else -> p.text(c.col, y, s, if (isEmpty(c) || c.kind == Kind.HEX && at(c) == 0) t.dim else t.fg)
                 }
             }
             if (engine.mode != Engine.Mode.STOP) for (v in engine.voices) if (v.playing) {
@@ -1097,19 +1102,19 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
                 val cmd = song[if (c.kind == Kind.CMD) c.addr else c.addr - 1]
                 if (cmd == 0) "COMMAND" else GenCmd.HELP[cmd]
             }
-            screen == Page.PHRASE && c.kind == Kind.INSTR && song[c.addr] < 64 ->
-                TYPES[song[S.INSTR + song[c.addr] * S.ISIZE] and 3] + " " + song.instrName(song[c.addr])
+            screen == Page.PHRASE && c.kind == Kind.INSTR && at(c) < 64 ->
+                TYPES[song[S.INSTR + at(c) * S.ISIZE] and 3] + " " + song.instrName(at(c))
             else -> c.help
         }
         p.text(0, 18, help.take(20), t.dim)
         if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(20), t.accent)
         else if (screen == Page.PHRASE && silentHere()) p.text(0, 19, "SILENT ON ${CHANNELS[ch]}: " + TYPES[song.instrType(instrAtCursor())], t.accent)
-        else if (screen == Page.PHRASE && ch in 6..8 && song[S.PHRASE + (phrase * 16 + row) * 4] in 1..21) p.text(0, 19, "LOWEST PITCH IS A-2", t.accent)
+        else if (screen == Page.PHRASE && ch in 6..8 && song[S.phrase(phrase, row)] in 1..21) p.text(0, 19, "LOWEST PITCH IS A-2", t.accent)
         else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
     }
 
     /** Whether the row under the cursor has an instrument that this channel can't play. */
-    private fun silentHere() = song[S.PHRASE + (phrase * 16 + row) * 4 + 1].let { it < 64 && !S.plays(ch, song.instrType(it)) }
+    private fun silentHere() = song[S.phrase(phrase, row) + 1].let { it < 64 && !S.plays(ch, song.instrType(it)) }
 
     private fun drawHelp(p: Pixels, t: Theme) {
         val page = HELP[helpPage]
@@ -1124,7 +1129,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     }
 
     private fun valueText(c: Cell): String {
-        val v = song[c.addr]
+        val v = at(c)
         return when (c.kind) {
             Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.TABLEREF -> if (v == NONE) "--" else hex(v)
             Kind.NOTE -> {

@@ -1164,7 +1164,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
         private const val WY = 24
         private const val DIGITS = "0123456789ABCDEF"
         fun hex1(v: Int) = DIGITS[v and 15].toString()
-        fun hex(v: Int) = hex1(v shr 4) + hex1(v)
+        fun hex(v: Int) = (if (v > 255) hex1(v shr 8) else "") + hex1(v shr 4) + hex1(v)
 
         val CHANNELS = arrayOf("PU1", "PU2", "WAV", "NOI")
         private val TYPES = arrayOf("PULSE", "WAVE", "KIT", "NOISE")

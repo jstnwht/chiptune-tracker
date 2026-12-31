@@ -185,4 +185,25 @@ class GenTest {
             }
         }
     }
+
+    @Test fun phrasesGoPastTwoDigits() {
+        // Fill the first 254, so that a new one gets a number with three digits.
+        for (p in 0 until 254) song[S.phrase(p) + 3] = 0.also { song[S.phrase(p)] = 1 }
+        assertEquals(256, song.freePhrase())
+        t.goTo(GenTracker.Page.SONG); tap(Btn.A); quick(Btn.A); t.goTo(GenTracker.Page.CHAIN); tap(Btn.A); quick(Btn.A)
+        val step = S.CHAIN + song[S.SONG] * 32
+        assertEquals(256, song.step(step))
+        t.goTo(GenTracker.Page.PHRASE); tap(Btn.A); assertNotEquals(0, song[S.phrase(256)])
+        engine.playSong(0); play(.05); assertEquals(256, engine.voices[0].phrase); assertTrue(rms(play(.1)) > .01); engine.stop(); play(.05)
+        // Counting steps over the two unused numbers, and copies keep all three digits.
+        assertEquals(253, S.nextPhrase(256, -1)); assertEquals(256, S.nextPhrase(253, 1)); assertEquals(1023, S.nextPhrase(1020, 16))
+        t.goTo(GenTracker.Page.CHAIN); t.press(Btn.A); t.press(Btn.RIGHT); t.releaseAll(); assertEquals(257, song.step(step))
+        val l = GenSong(); assertTrue(l.fromBytes(song.toBytes())); assertArrayEquals(song.d, l.d)
+        t.undo(); assertEquals(256, song.step(step))
+    }
+
+    @Test fun songsWithFewerPhrasesStillOpen() {
+        val s = GenSong().also { GenDemo.fill(it) }; val l = GenSong()
+        assertTrue(l.fromBytes(Chip.write(Chip.GENESIS, s.d.copyOf(S.CHAIN_HIGH)))); assertArrayEquals(s.d, l.d)
+    }
 }

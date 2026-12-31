@@ -85,7 +85,8 @@ The Game Boy's A, G, M and O have no NES version: there are no tables or grooves
 
 ## The Genesis tracker
 
-Songs, chains, phrases, tables and grooves work as in the Game Boy tracker, described below. SONG has ten columns: go right,
+Songs, chains, phrases, tables and grooves work as in the Game Boy tracker, described below. There is room for 1022
+phrases, so their numbers go on with 100 after FD. SONG has ten columns: go right,
 or drag sideways, for the ones after the fourth.
 
 | Channel | Sound |

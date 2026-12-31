@@ -36,7 +36,7 @@ class GenSong {
         name = "UNTITLED"
         d.fill(-1, SONG, SONG + ROWS * CHANNELS)
         for (i in 0 until CHAINS * 16) this[CHAIN + i * 2] = NONE
-        for (i in 0 until PHRASES * 16) this[PHRASE + i * 4 + 1] = NONE
+        for (p in ALL_PHRASES) for (r in 0..15) this[phrase(p, r) + 1] = NONE
         for (i in 0 until 64) resetInstr(i, 0)
         for (g in 0 until 32) { this[GROOVE + g * 16] = 6; this[GROOVE + g * 16 + 1] = 6 }
     }
@@ -45,11 +45,15 @@ class GenSong {
 
     fun instrType(i: Int) = this[INSTR + (i and 63) * ISIZE + I_TYPE] and 3
 
+    /** The phrase number in a step of a chain. [a] is the address of the step; the number's third digit is kept elsewhere. */
+    fun step(a: Int) = this[a] or (this[CHAIN_HIGH + (a - CHAIN) / 2] shl 8)
+    fun setStep(a: Int, p: Int) { this[a] = p and 255; this[CHAIN_HIGH + (a - CHAIN) / 2] = p shr 8 }
+
     // ---- finding free slots -------------------------------------------------------------
 
     fun chainEmpty(c: Int) = (0 until 16).all { this[CHAIN + (c * 16 + it) * 2] == NONE }
     fun phraseEmpty(p: Int) = (0 until 16).all {
-        val a = PHRASE + (p * 16 + it) * 4
+        val a = phrase(p, it)
         this[a] == 0 && this[a + 1] == NONE && this[a + 2] == 0
     }
 
@@ -60,14 +64,14 @@ class GenSong {
     }
 
     fun freePhrase(): Int {
-        val used = BooleanArray(256)
-        for (i in 0 until CHAINS * 16) used[this[CHAIN + i * 2]] = true
-        return (0 until PHRASES).firstOrNull { !used[it] && phraseEmpty(it) } ?: -1
+        val used = BooleanArray(PHRASES)
+        for (i in 0 until CHAINS * 16) used[step(CHAIN + i * 2)] = true
+        return ALL_PHRASES.firstOrNull { !used[it] && phraseEmpty(it) } ?: -1
     }
 
     fun freeInstr(except: Int = -1): Int {
         val used = BooleanArray(256)
-        for (i in 0 until PHRASES * 16) used[this[PHRASE + i * 4 + 1]] = true
+        for (p in ALL_PHRASES) for (r in 0..15) used[this[phrase(p, r) + 1]] = true
         return (0 until 64).firstOrNull { it != except && !used[it] && instrUntouched(it) } ?: -1
     }
 
@@ -80,7 +84,7 @@ class GenSong {
     /** The numbers that a command has in phrases and tables. */
     private fun mentioned(letter: Char): Set<Int> {
         val c = GenCmd.id(letter); val out = HashSet<Int>()
-        for (i in 0 until PHRASES * 16) if (this[PHRASE + i * 4 + 2] == c) out += this[PHRASE + i * 4 + 3]
+        for (p in ALL_PHRASES) for (r in 0..15) { val a = phrase(p, r); if (this[a + 2] == c) out += this[a + 3] }
         for (i in 0 until 32 * 16) for (k in intArrayOf(2, 4)) if (this[TABLE + i * 6 + k] == c) out += this[TABLE + i * 6 + k + 1]
         return out
     }
@@ -103,7 +107,10 @@ class GenSong {
 
     /** Returns false, leaving the song untouched, when [b] is not a valid Genesis song file. */
     fun fromBytes(b: ByteArray): Boolean {
-        val buf = Chip.read(b, Chip.GENESIS, SIZE) ?: return false
+        // Songs from before there were more than 254 phrases end where the others begin.
+        val buf = Chip.read(b, Chip.GENESIS, SIZE) ?: (Chip.read(b, Chip.GENESIS, CHAIN_HIGH) ?: return false).copyOf(SIZE).also {
+            for (p in 256 until PHRASES) for (r in 0..15) it[phrase(p, r) + 1] = -1
+        }
         sanitize(buf)
         System.arraycopy(buf, 0, d, 0, SIZE)
         return true
@@ -115,8 +122,12 @@ class GenSong {
         if (u(LFO) > 8) b[LFO] = 0
         if (u(MODEL) > 1) b[MODEL] = 1
         for (i in 0 until ROWS * CHANNELS) if (u(SONG + i) >= CHAINS) b[SONG + i] = -1
-        for (i in 0 until PHRASES * 16) {
-            val a = PHRASE + i * 4
+        for (i in 0 until CHAINS * 16) {
+            if (u(CHAIN_HIGH + i) >= PHRASES / 256) b[CHAIN_HIGH + i] = 0
+            if (u(CHAIN_HIGH + i) == 0 && u(CHAIN + i * 2) == 254) b[CHAIN + i * 2] = -1
+        }
+        for (p in ALL_PHRASES) for (r in 0..15) {
+            val a = phrase(p, r)
             if (u(a) > NOTE_MAX) b[a] = 0
             if (u(a + 1) > 63) b[a + 1] = -1
             if (u(a + 2) >= GenCmd.LETTERS.length) b[a + 2] = 0
@@ -132,7 +143,10 @@ class GenSong {
         const val CHANNELS = 10
         const val ROWS = 256
         const val CHAINS = 254
-        const val PHRASES = 254
+        /** Phrase numbers go up to here. 0FE and 0FF are not used, as 0FF stands for an empty step. */
+        const val PHRASES = 1024
+        private const val FIRST_PHRASES = 254
+        val ALL_PHRASES = (0 until FIRST_PHRASES) + (256 until PHRASES)
         /** Bytes in an instrument. */
         const val ISIZE = 64
 
@@ -146,11 +160,19 @@ class GenSong {
         const val SONG = 64
         const val CHAIN = SONG + ROWS * CHANNELS
         const val PHRASE = CHAIN + CHAINS * 16 * 2
-        const val INSTR = PHRASE + PHRASES * 16 * 4
+        const val INSTR = PHRASE + FIRST_PHRASES * 16 * 4
         const val INSTR_NAME = INSTR + 64 * ISIZE
         const val TABLE = INSTR_NAME + 64 * 8
         const val GROOVE = TABLE + 32 * 16 * 6
-        const val SIZE = GROOVE + 32 * 16
+        /** The third digit of the phrase numbers in chains, and after that the phrases that have one. */
+        const val CHAIN_HIGH = GROOVE + 32 * 16
+        private const val MORE_PHRASES = CHAIN_HIGH + CHAINS * 16
+        const val SIZE = MORE_PHRASES + (PHRASES - 256) * 16 * 4
+
+        /** The address of a row in a phrase: note, instrument, command and value. */
+        fun phrase(p: Int, row: Int = 0) = (if (p < 256) PHRASE + p * 64 else MORE_PHRASES + (p - 256) * 64) + row * 4
+        /** The phrase number [by] steps away, passing over the two that aren't used. */
+        fun nextPhrase(p: Int, by: Int) = ((if (p < 256) p else p - 2) + by).coerceIn(0, ALL_PHRASES.size - 1).let { if (it < FIRST_PHRASES) it else it + 2 }
 
         const val T_FM = 0
         const val T_SQUARE = 1

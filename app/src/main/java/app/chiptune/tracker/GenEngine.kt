@@ -386,7 +386,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
         fun loadPhrase(): Boolean {
             if (chain == S.NONE || chainRow > 15) return false
             val a = S.CHAIN + (chain * 16 + chainRow) * 2
-            val p = song[a]
+            val p = song.step(a)
             if (p == S.NONE) return false
             phrase = p; chainTsp = song.d[a + 1].toInt()
             return true
@@ -431,7 +431,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
                     nextRow = 0
                     if (!nextPhrase()) { playing = false; silence(); return }
                 }
-                a = S.PHRASE + (phrase * 16 + nextRow) * 4
+                a = S.phrase(phrase, nextRow)
                 if (song[a + 2] != HOP) break
                 val x = song[a + 3]
                 if (x == 0xFF) { playing = false; silence(); return }
