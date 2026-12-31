@@ -100,7 +100,7 @@ class BuiltInPresetsTest {
             val x = Song(); val y = Song()
             if (m.kind == "synth") { assertTrue(Preset.loadSynth(x, 0, b!!)); assertTrue(Preset.loadSynth(y, 0, bytes(m))) }
             else { assertTrue(Preset.loadInstr(x, 0, b!!)); assertTrue(Preset.loadInstr(y, 0, bytes(m))) }
-            assertArrayEquals(m.name, y.d, x.d)
+            assertTrue(m.name, x.same(y.moment()))
             // Each one is heard when a note is played.
             if (m.kind == "instr") {
                 val ch = (0..3).first { Song.plays(it, x.instrType(0)) }

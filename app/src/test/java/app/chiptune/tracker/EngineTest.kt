@@ -47,7 +47,7 @@ class EngineTest {
 
     @Test fun namesTheSoundingNote() {
         val s = plain(); s[Song.TEMPO] = 150                        // a row lasts 0.1 s
-        note(s, 0, Demo.note("C-5")); note(s, 2, Demo.note("C-6"), c = 'L', v = 6); note(s, 4, 0, 0xFF, 'K', 0); note(s, 6, Demo.note("F#4"))
+        note(s, 0, Demo.note("C-5")); note(s, 2, Demo.note("C-6"), c = 'L', v = 6); note(s, 4, 0, Song.NONE, 'K', 0); note(s, 6, Demo.note("F#4"))
         val e = Engine(s, rate, 1); fun go(sec: Double) = (sec * rate).toInt().let { e.render(ShortArray(it * 2), it) }
         val v = e.voices[0]
         assertEquals("", v.soundingNote()); e.playPhrase(0, 0, 2)
@@ -94,7 +94,7 @@ class EngineTest {
         // The next row takes over before a delay longer than the row is up.
         note(s, 0, 25, 0, 'D', 3)
         x = play(s, .6); assertTrue(rms(x, 0.0, .045) < .001); assertTrue(rms(x, .06, .1) > .05)
-        note(s, 0, 25); note(s, 2, 0, 0xFF, 'H', 0xFF)
+        note(s, 0, 25); note(s, 2, 0, Song.NONE, 'H', 0xFF)
         x = play(s, .8); assertTrue(rms(x, .05, .1) > .05); assertTrue(rms(x, .4, .3) < .005)
     }
 
@@ -103,7 +103,7 @@ class EngineTest {
         note(s, 0, 25); note(s, 4, 37, 0, 'L', 24)
         var x = play(s, 1.4)
         near(261.6, pitch(x, .1, .25)); near(523.3, pitch(x, .95, .3))
-        note(s, 4, 0, 0xFF)
+        note(s, 4, 0, Song.NONE)
         note(s, 0, 25, 0, 'P', 0x18) // up 12 semitones a second
         x = play(s, 1.2)
         assertTrue(pitch(x, .8, .1) > 261.6 * 1.6)

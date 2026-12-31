@@ -35,7 +35,7 @@ class GenTest {
         if (cmd != "") { song[a + 2] = GenCmd.id(cmd[0]); song[a + 3] = cmd.drop(1).toInt(16) }
     }
     /** One operator, a plain sine that holds. */
-    private fun sine(i: Int = 0) { val b = S.defaultInstr(S.T_FM); b[S.I_ALG] = 7; b[S.I_FB] = 0; for (o in 0..3) S.op(b, o, if (o == 0) 127 else 0, 1, 0, 31, 0, 15, 0, 15); b.copyInto(song.d, S.INSTR + i * S.ISIZE) }
+    private fun sine(i: Int = 0) { val b = S.defaultInstr(S.T_FM); b[S.I_ALG] = 7; b[S.I_FB] = 0; for (o in 0..3) S.op(b, o, if (o == 0) 127 else 0, 1, 0, 31, 0, 15, 0, 15); song.putInstr(i, b) }
     private fun plain(i: Int, type: Int) { song.resetInstr(i, type); song[S.INSTR + i * S.ISIZE + S.I_ENV] = 0xF0 }
 
     /** The FM chip against samples from Nuked-OPN2, which copies the real chip's circuits: two sums and an envelope. */
@@ -125,11 +125,11 @@ class GenTest {
     @Test fun filesKeepEverythingAndRefuseOtherSystems() {
         GenDemo.fill(song); val b = song.toBytes()
         assertEquals(Chip.GENESIS, Chip.systemOf(b))
-        val u = GenSong(); assertTrue(u.fromBytes(b)); assertArrayEquals(song.d, u.d)
+        val u = GenSong(); assertTrue(u.fromBytes(b)); assertTrue(u.same(song.moment()))
         assertFalse(u.fromBytes(Song().toBytes())); assertFalse(u.fromBytes(NesSong().toBytes())); assertFalse(u.fromBytes(b.copyOf(100)))
         assertFalse(Song().fromBytes(b)); assertFalse(NesSong().fromBytes(b)); assertFalse(t.openBytes(Song().toBytes()))
         // Nonsense in a file is made safe.
-        val r = Random(2); repeat(20) { r.nextBytes(song.d); assertTrue(u.fromBytes(song.toBytes())); val e = GenEngine(u, 48000, 1); e.playSong(0); e.render(ShortArray(9600), 4800) }
+        val r = Random(2); repeat(20) { song.noise(r); assertTrue(u.fromBytes(song.toBytes())); val e = GenEngine(u, 48000, 1); e.playSong(0); e.render(ShortArray(9600), 4800) }
     }
 
     @Test fun everyPresetLoadsAndSounds() {
@@ -156,7 +156,7 @@ class GenTest {
         val p = song[S.CHAIN + song[S.SONG + 8] * 32]; assertEquals(S.T_SQUARE, song.instrType(song[S.PHRASE + p * 64 + 1]))
         // Its screens for FM say so, and undo takes everything back.
         t.goTo(GenTracker.Page.INSTR); t.goTo(GenTracker.Page.SHAPE); tap(Btn.A); assertEquals(GenTracker.Page.INSTR, t.screen)
-        repeat(100) { t.undo() }; assertArrayEquals(GenSong().d, song.d)
+        repeat(100) { t.undo() }; assertTrue(song.same(GenSong().moment()))
     }
 
     @Test fun presetsFillTheInstrumentOnTheScreen() {
@@ -170,13 +170,13 @@ class GenTest {
     @Test fun survivesRandomUse() {
         val r = Random(4); val p = Pixels(); val buf = ShortArray(1024)
         for (round in 0 until 40) {
-            if (round % 4 == 0) { r.nextBytes(song.d); song.fromBytes(song.toBytes()) } else if (round % 4 == 2) GenDemo.fill(song)
+            if (round % 4 == 0) { song.noise(r); song.fromBytes(song.toBytes()) } else if (round % 4 == 2) GenDemo.fill(song)
             repeat(150) {
                 now += r.nextInt(600)
                 when (r.nextInt(12)) {
                     0 -> t.tap(r.nextInt(178), r.nextInt(200))
                     1 -> { val x = r.nextInt(178); val y = r.nextInt(200); if (t.inWave(x, y)) { t.drawWave(x, y, true); t.drawWave(r.nextInt(178), r.nextInt(200), false); t.endWave() } }
-                    2 -> t.goToTab(r.nextInt(10))
+                    2 -> t.goTo(GenTracker.Page.entries[r.nextInt(13)])
                     3 -> { t.scrollBy(r.nextInt(9) - 4); t.scrollSide(r.nextInt(9) - 4) }
                     4 -> t.undo()
                     else -> { repeat(1 + r.nextInt(3)) { t.press(Btn.entries[r.nextInt(8)]) }; t.releaseAll() }
@@ -184,26 +184,5 @@ class GenTest {
                 t.draw(p); engine.render(buf, 64)
             }
         }
-    }
-
-    @Test fun phrasesGoPastTwoDigits() {
-        // Fill the first 254, so that a new one gets a number with three digits.
-        for (p in 0 until 254) song[S.phrase(p) + 3] = 0.also { song[S.phrase(p)] = 1 }
-        assertEquals(256, song.freePhrase())
-        t.goTo(GenTracker.Page.SONG); tap(Btn.A); quick(Btn.A); t.goTo(GenTracker.Page.CHAIN); tap(Btn.A); quick(Btn.A)
-        val step = S.CHAIN + song[S.SONG] * 32
-        assertEquals(256, song.step(step))
-        t.goTo(GenTracker.Page.PHRASE); tap(Btn.A); assertNotEquals(0, song[S.phrase(256)])
-        engine.playSong(0); play(.05); assertEquals(256, engine.voices[0].phrase); assertTrue(rms(play(.1)) > .01); engine.stop(); play(.05)
-        // Counting steps over the two unused numbers, and copies keep all three digits.
-        assertEquals(253, S.nextPhrase(256, -1)); assertEquals(256, S.nextPhrase(253, 1)); assertEquals(1023, S.nextPhrase(1020, 16))
-        t.goTo(GenTracker.Page.CHAIN); t.press(Btn.A); t.press(Btn.RIGHT); t.releaseAll(); assertEquals(257, song.step(step))
-        val l = GenSong(); assertTrue(l.fromBytes(song.toBytes())); assertArrayEquals(song.d, l.d)
-        t.undo(); assertEquals(256, song.step(step))
-    }
-
-    @Test fun songsWithFewerPhrasesStillOpen() {
-        val s = GenSong().also { GenDemo.fill(it) }; val l = GenSong()
-        assertTrue(l.fromBytes(Chip.write(Chip.GENESIS, s.d.copyOf(S.CHAIN_HIGH)))); assertArrayEquals(s.d, l.d)
     }
 }

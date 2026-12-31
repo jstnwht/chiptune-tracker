@@ -12,26 +12,35 @@ object Synth {
     val FILTERS = arrayOf("LOWP", "HIGHP", "BANDP", "ALLP")
     val DISTS = arrayOf("CLIP", "FOLD", "WRAP")
 
-    fun generate(s: Song, bank: Int) {
-        System.arraycopy(make(s, bank), 0, s.d, Song.WAVE + bank * 512, 512)
+    /** The settings that a synth starts out with: saw, square and triangle in turn. */
+    fun first(bank: Int, i: Int) = when (i) {
+        Song.SY_SHAPE -> bank % 3
+        Song.SY_START_VOL, Song.SY_END_VOL -> 0x10
+        Song.SY_START_CUT -> 0xFF
+        Song.SY_END_CUT -> 0x20
+        else -> 0
     }
+
+    fun generate(s: Song, bank: Int) = s.put(Song.WAVE + bank * 512, make(s, bank))
 
     /** True when somebody has drawn on the bank's waves since its settings made them. */
     fun drawnOn(s: Song, bank: Int): Boolean {
         val m = make(s, bank)
-        return m.indices.any { m[it] != s.d[Song.WAVE + bank * 512 + it] }
+        return m.indices.any { m[it].toInt() != s[Song.WAVE + bank * 512 + it] }
     }
 
-    private fun make(s: Song, bank: Int): ByteArray {
+    private fun make(s: Song, bank: Int) = make { s[Song.SYNTH + bank * 16 + it] }
+
+    /** The 512 steps of 16 waves, from a function that has the settings. */
+    fun make(s: (Int) -> Int): ByteArray {
         val out = ByteArray(512)
-        val a = Song.SYNTH + bank * 16
-        val shape = s[a + Song.SY_SHAPE] % 3
-        val filter = s[a + Song.SY_FILTER] and 3
-        val res = (s[a + Song.SY_RES] and 15) / 15.0
-        val dist = s[a + Song.SY_DIST] % 3
+        val shape = s(Song.SY_SHAPE) % 3
+        val filter = s(Song.SY_FILTER) and 3
+        val res = (s(Song.SY_RES) and 15) / 15.0
+        val dist = s(Song.SY_DIST) % 3
         for (f in 0 until 16) {
             val t = f / 15.0
-            fun mix(x: Int, y: Int) = s[a + x] * (1 - t) + s[a + y] * t
+            fun mix(x: Int, y: Int) = s(x) * (1 - t) + s(y) * t
             val gain = mix(Song.SY_START_VOL, Song.SY_END_VOL) / 16.0
             // Cutoff 00..FF covers half a harmonic up to all 16, evenly in pitch.
             val cut = 0.5 * Math.pow(2.0, mix(Song.SY_START_CUT, Song.SY_END_CUT) / 255.0 * 5.2)

@@ -13,38 +13,48 @@ object GenPreset {
     private const val GROOVE = 16
     private val A = GenCmd.id('A')
     private val G = GenCmd.id('G')
+    private val T = GenCmd.id('T')
 
     fun of(s: GenSong, instr: Int): ByteArray {
         val at = S.INSTR + instr * S.ISIZE
-        val ins = s.d.copyOfRange(at, at + S.ISIZE)
+        val ins = s.instrBytes(instr)
         // Inside a preset, tables and grooves are numbered from 0 in the order they are found.
         val tables = ArrayList<Int>(); val grooves = ArrayList<Int>()
-        fun number(list: ArrayList<Int>, v: Int): Byte { if (v !in list) list += v; return list.indexOf(v).toByte() }
-        s[at + S.I_TABLE].let { ins[S.I_TABLE] = if (it < 32) number(tables, it) else -1 }
+        fun number(list: ArrayList<Int>, v: Int): Int { if (v !in list) list += v; return list.indexOf(v) }
+        s[at + S.I_TABLE].let { ins[S.I_TABLE] = if (it < ChainSong.TABLES) number(tables, it).toByte() else -1 }
         val packed = ArrayList<ByteArray>()
         while (packed.size < tables.size) {
             val a = S.TABLE + tables[packed.size] * TABLE
-            packed += s.d.copyOfRange(a, a + TABLE).also { t -> links(t) { cmd, v -> number(if (cmd == A) tables else grooves, v) } }
+            packed += toBytes(IntArray(TABLE) { s[a + it] }.also { t -> links(t) { cmd, v -> number(if (cmd == A) tables else grooves, v) } })
         }
         val o = ByteArrayOutputStream(); o.write(MAGIC)
         DeflaterOutputStream(o).use { z ->
-            z.write(ins); z.write(s.d, S.INSTR_NAME + instr * 8, 8)
+            z.write(ins); z.write(s.bytes(S.INSTR_NAME + instr * 8, 8))
             z.write(packed.size); packed.forEach { z.write(it) }
-            z.write(grooves.size); grooves.forEach { z.write(s.d, S.GROOVE + it * GROOVE, GROOVE) }
+            z.write(grooves.size); grooves.forEach { z.write(s.bytes(S.GROOVE + it * GROOVE, GROOVE)) }
         }
         return o.toByteArray()
     }
 
     /** Renumbers the tables (A) and grooves (G) that a table starts. */
-    private fun links(t: ByteArray, f: (Int, Int) -> Byte) {
+    private fun links(t: IntArray, f: (Int, Int) -> Int) {
         for (r in 0 until 16) for (c in intArrayOf(2, 4)) {
-            val cmd = t[r * 6 + c].toInt(); val v = t[r * 6 + c + 1].toInt() and 0xFF
-            if (cmd == A && v < 32) t[r * 6 + c + 1] = f(A, v)
-            if (cmd == G) t[r * 6 + c + 1] = f(G, v and 31)
+            val cmd = t[r * 6 + c]; val v = t[r * 6 + c + 1]
+            if (cmd == A && v != ChainSong.STOP || cmd == G) t[r * 6 + c + 1] = f(cmd, v)
         }
     }
 
-    private class Parts(val ins: ByteArray, val name: ByteArray, val tables: List<ByteArray>, val grooves: List<ByteArray>)
+    // Inside a preset each number is a byte. There, 32 stops a table, and tempos past 255 start again at 0.
+    private fun toBytes(t: IntArray) = ByteArray(TABLE) { i ->
+        val cmd = if (i % 6 == 3 || i % 6 == 5) t[i - 1] else 0
+        (if (cmd == A && t[i] == ChainSong.STOP) 32 else if (cmd == T) t[i].coerceAtMost(295) else t[i]).toByte()
+    }
+    private fun toNumbers(b: ByteArray) = IntArray(TABLE) { i ->
+        val v = b[i].toInt() and 0xFF; val cmd = if (i % 6 == 3 || i % 6 == 5) b[i - 1].toInt() else 0
+        if (cmd == A && v >= 32) ChainSong.STOP else if (cmd == T && v < 40) v + 256 else v
+    }
+
+    private class Parts(val ins: ByteArray, val name: ByteArray, val tables: List<IntArray>, val grooves: List<ByteArray>)
 
     /** The parts of a preset, or null when it is damaged. */
     private fun read(b: ByteArray): Parts? {
@@ -54,13 +64,13 @@ object GenPreset {
                 fun take(n: Int) = ByteArray(n).also { var i = 0; while (i < n) { val r = z.read(it, i, n - i); if (r < 0) throw java.io.EOFException(); i += r } }
                 fun count(): Int { val n = take(1)[0].toInt(); require(n in 0..32); return n }
                 val ins = take(S.ISIZE); val name = take(8)
-                val tables = List(count()) { take(TABLE) }; val grooves = List(count()) { take(GROOVE) }
+                val tables = List(count()) { toNumbers(take(TABLE)) }; val grooves = List(count()) { take(GROOVE) }
                 // Nothing in the file may point outside it.
                 S.cleanInstr(ins, 0)
                 require(ins[S.I_TABLE] in -1 until tables.size)
                 for (t in tables) {
                     for (r in 0 until 16) for (c in intArrayOf(2, 4)) require(t[r * 6 + c] in 0 until GenCmd.LETTERS.length)
-                    links(t) { cmd, v -> require(v < (if (cmd == A) tables else grooves).size); v.toByte() }
+                    links(t) { cmd, v -> require(v < (if (cmd == A) tables else grooves).size); v }
                 }
                 Parts(ins, name, tables, grooves)
             }
@@ -77,19 +87,20 @@ object GenPreset {
     fun load(s: GenSong, i: Int, b: ByteArray): Boolean {
         val p = read(b) ?: return false
         val grooves = p.grooves.map { g ->
-            val at = (0..31).firstOrNull { s.d.copyOfRange(S.GROOVE + it * GROOVE, S.GROOVE + it * GROOVE + GROOVE).contentEquals(g) } ?: s.freeGroove()
+            val at = (0 until ChainSong.GROOVES).firstOrNull { s.bytes(S.GROOVE + it * GROOVE, GROOVE).contentEquals(g) } ?: s.freeGroove()
             if (at < 0) throw Preset.NoRoom("GROOVE")
-            System.arraycopy(g, 0, s.d, S.GROOVE + at * GROOVE, GROOVE); at
+            s.put(S.GROOVE + at * GROOVE, g); at
         }
         // Tables can start each other, so all of them get their places before any is written.
         val spots = ArrayList<Int>()
         repeat(p.tables.size) { spots += s.freeTable(spots).also { if (it < 0) throw Preset.NoRoom("TABLE") } }
         p.tables.forEachIndexed { k, t ->
-            links(t) { cmd, v -> (if (cmd == A) spots[v] else grooves[v]).toByte() }
-            System.arraycopy(t, 0, s.d, S.TABLE + spots[k] * TABLE, TABLE)
+            links(t) { cmd, v -> (if (cmd == A) spots[v] else grooves[v]) }
+            for (i in t.indices) s[S.TABLE + spots[k] * TABLE + i] = t[i]
         }
-        p.ins[S.I_TABLE].toInt().let { if (it >= 0) p.ins[S.I_TABLE] = spots[it].toByte() }
-        System.arraycopy(p.ins, 0, s.d, S.INSTR + i * S.ISIZE, S.ISIZE)
+        val table = p.ins[S.I_TABLE].toInt().let { if (it >= 0) spots[it] else ChainSong.NONE }
+        s.putInstr(i, p.ins)
+        s[S.INSTR + i * S.ISIZE + S.I_TABLE] = table
         s.setInstrName(i, String(p.name.takeWhile { it > 0 }.toByteArray(), Charsets.US_ASCII))
         return true
     }
@@ -155,11 +166,11 @@ object GenPreset {
     fun builtIn(name: String): ByteArray? {
         val m = BUILT[name] ?: return null
         val s = GenSong()
-        System.arraycopy(m.b, 0, s.d, S.INSTR, S.ISIZE)
+        s.putInstr(0, m.b)
         s.setInstrName(0, SHORT[name] ?: name)
         if (m.table.isNotEmpty()) {
             s[S.INSTR + S.I_TABLE] = 0
-            m.table.forEachIndexed { r, v -> val a = S.TABLE + r * 6; s[a] = v[0]; s[a + 1] = v[1]; s[a + 2] = v[2]; s[a + 3] = v[3] }
+            m.table.forEachIndexed { r, v -> val a = S.TABLE + r * 6; s[a] = v[0]; s[a + 1] = v[1] and 255; s[a + 2] = v[2]; s[a + 3] = v[3] }
         }
         return of(s, 0)
     }

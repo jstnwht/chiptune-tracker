@@ -386,22 +386,22 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
         fun loadPhrase(): Boolean {
             if (chain == S.NONE || chainRow > 15) return false
             val a = S.CHAIN + (chain * 16 + chainRow) * 2
-            val p = song.step(a)
+            val p = song[a]
             if (p == S.NONE) return false
-            phrase = p; chainTsp = song.d[a + 1].toInt()
+            phrase = p; chainTsp = song.signed(a + 1)
             return true
         }
 
         /** Enters the first playable chain at or after [row], looping back at the end of a block. */
         fun enterSongRow(row: Int): Boolean {
             var r = row
-            for (guard in 0..256) {
-                if (r > 255 || song[S.SONG + r * S.CHANNELS + ch] == S.NONE) {
+            for (guard in 0..ChainSong.MANY) {
+                if (r >= ChainSong.MANY || song[S.SONG + r * S.CHANNELS + ch] == S.NONE) {
                     wrapped = true
                     r--
                     while (r >= 0 && song[S.SONG + r * S.CHANNELS + ch] != S.NONE) r--
                     r++
-                    if (r > 255 || song[S.SONG + r * S.CHANNELS + ch] == S.NONE) return false
+                    if (r >= ChainSong.MANY || song[S.SONG + r * S.CHANNELS + ch] == S.NONE) return false
                 }
                 songRow = r; chainRow = 0; chain = song[S.SONG + r * S.CHANNELS + ch]
                 if (loadPhrase()) return true
@@ -472,7 +472,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
 
         private fun transposed(n: Int): Double {
             val follows = song[ia + S.I_TSP] != 0
-            return (n + if (follows) chainTsp + song.d[S.TRANSPOSE] else 0).toDouble()
+            return (n + if (follows) chainTsp + song.signed(S.TRANSPOSE) else 0).toDouble()
         }
 
         fun preview(n: Int, ins: Int) {
@@ -481,7 +481,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
         }
 
         private fun trigger(n: Int, ins: Int) {
-            val i = if (ins == S.NONE) 0 else ins and 63
+            val i = if (ins == S.NONE) 0 else ins
             // An instrument made for another channel stays silent, as the channel can't make its sound.
             if (!S.plays(ch, song.instrType(i))) { curInstr = i; shownNote = n; silence(); return }
             curInstr = i
@@ -491,7 +491,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
             shownNote = n
             on = true
             slidePos = 1.0; bend = 0.0; bendRate = 0.0; chord = 0; chordStep = -1
-            fine = song.d[ia + S.I_FINE] / 128.0
+            fine = song.signed(ia + S.I_FINE) / 128.0
             vibSpeed = song[ia + S.I_VIB] shr 4; vibDepth = song[ia + S.I_VIB] and 15; vibPhase = 0.0
             kill = -1; retrig = 0
             length = song[ia + S.I_LEN].let { if (it == 0) 0 else it + 1 }
@@ -541,22 +541,24 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
 
         private fun remember(c: Int, v: Int) { lastCmd = c; lastVal = v }
 
-        private fun command(c: Int, v: Int, inTable: Boolean) {
+        private fun command(c: Int, value: Int, inTable: Boolean) {
+            // Most values are one or two digits. A table, a groove and a tempo are whole numbers.
+            val v = if (c == TABLE || c == GROOVE_CMD || c == TEMPO) value else value and 0xFF
             val x = v shr 4; val y = v and 15
             if (c != 0 && c != RANDOM) remember(c, v)
             when (c) {
-                TABLE -> if (v < 32) { table = v; tableRow = 0; tableCount = 0; hops.fill(0) }
+                TABLE -> if (v < ChainSong.TABLES) { table = v; tableRow = 0; tableCount = 0; hops.fill(0) }
                     else { table = S.NONE; tableTsp = 0 }
                 CHORD -> { chord = v; chordStep = -1 }
                 ENV -> startEnvelope(v)
                 FINE -> fine = v.toByte() / 128.0
-                GROOVE_CMD -> if (inTable) { tableGroove = v and 31; tableGroovePos = 0 }
-                    else { groove = v and 31; groovePos = 0; ticksLeft = grooveTicks() }
+                GROOVE_CMD -> if (inTable) { tableGroove = v.coerceAtMost(ChainSong.GROOVES - 1); tableGroovePos = 0 }
+                    else { groove = v.coerceAtMost(ChainSong.GROOVES - 1); groovePos = 0; ticksLeft = grooveTicks() }
                 KILL -> if (v == 0) noteOff() else kill = v
                 OUT -> pan = v and 3
                 PITCH -> bendRate = v.toByte() / 2.0
                 RETRIG -> { retrig = y; retrigVol = if (x < 8) x else x - 16; retrigCount = y }
-                TEMPO -> bpm = Song.bpmOf(v)
+                TEMPO -> bpm = v.coerceIn(ChainSong.SLOWEST, ChainSong.FASTEST)
                 VIB -> { vibSpeed = x; vibDepth = y }
                 WAVE -> { alg = v and 7; metal = v and 1 != 0 }
                 LEVEL -> if (x in 1..4) opLevel[x - 1] = if (y == 15) 127 else 7 + y * 8
@@ -568,7 +570,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
                 SPEED -> speed = v and 15
                 RANDOM -> if (lastCmd != 0) {
                     val base = lastVal
-                    val r = (((base shr 4) + rnd.nextInt(x + 1)) and 15 shl 4) or ((base + rnd.nextInt(y + 1)) and 15)
+                    val r = if (base > 255) base + rnd.nextInt(x + 1) * 16 + rnd.nextInt(y + 1) else (((base shr 4) + rnd.nextInt(x + 1)) and 15 shl 4) or ((base + rnd.nextInt(y + 1)) and 15)
                     command(lastCmd, r, inTable)
                     lastVal = base
                 }
@@ -612,7 +614,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
             }
             val v = song[a]
             if (v != 0) startEnvelope(v)
-            tableTsp = song.d[a + 1].toInt()
+            tableTsp = song.signed(a + 1)
             val playingTable = table
             val row = tableRow
             val speed = song[ia + S.I_TBLSPD]
@@ -746,7 +748,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
 
         /** Renders the song once through and calls [write] with blocks of stereo samples. */
         fun export(song: GenSong, rate: Int, fromRow: Int = 0, write: (ShortArray, Int) -> Unit): Int {
-            val copy = GenSong().also { System.arraycopy(song.d, 0, it.d, 0, S.SIZE) }
+            val copy = GenSong().also { it.back(song.moment()) }
             val e = GenEngine(copy, rate, 1)
             e.stopAtEnd = true
             e.playSong(fromRow)
@@ -756,7 +758,7 @@ class GenEngine(val song: GenSong, private val rate: Int, seed: Long = System.na
             do {
                 e.render(buf, block)
                 write(buf, block); total += block
-            } while (e.mode != Engine.Mode.STOP && total < rate * 60 * 12)
+            } while (e.mode != Engine.Mode.STOP && total < rate * 60 * 180)
             for (i in 0 until rate / 2 / block) { e.render(buf, block); write(buf, block); total += block }
             return total
         }

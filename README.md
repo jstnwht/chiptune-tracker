@@ -15,6 +15,8 @@ pad and two buttons.
 To listen with one earphone, open PROJ, move to AUDIO and press A. MONO mixes both sides together, on every system. It
 changes nothing in the song, and WAV files stay stereo.
 
+- As many phrases, chains and song rows as you like, with a list that shows which channel and part of the song each phrase
+  belongs to
 - 16 built-in drum samples, and waves you can draw with a finger
 - Undo and redo, copy and paste, saved songs, and WAV export
 - Touch controls, upright or sideways, plus keyboards and game controllers
@@ -46,7 +48,7 @@ little more bass and treble than the NES.
 
 | Tab | Screen |
 | --- | --- |
-| SONG | The frames of the song, and which pattern each channel plays in them. Press A twice for a new pattern |
+| SONG | The frames of the song, and which pattern each channel plays in them. Press A twice for a new pattern. NEW>, COPY> and LIST> work as in [Organizing phrases](#organizing-phrases) |
 | FRAM | One frame, with buttons to add, repeat, copy and remove frames |
 | PATT | The notes. Press A twice for a note cut, three times for a release |
 | INST | An instrument: how volume, arpeggio, pitch and pulse width change while a note plays, and SAVE and LOAD for presets |
@@ -63,31 +65,30 @@ Commands that both systems have use the same letters. B, C, D, E, F, H, K, L, P,
 | | On the NES |
 | --- | --- |
 | E | Works on every channel with a volume. Y 1-7 fades out and 9-F fades in |
-| H | Goes to that row of the next frame, up to 3F, after the row it is on. FF stops the song |
-| R | On samples, both digits are the ticks between hits |
+| H | Goes to that row of the next frame, after the row it is on. END stops the song |
+| R | On samples, both digits together are the ticks between hits |
 | S | The sweep of the NES's own two pulses. Y 1-7 goes down and 9-F up |
-| T | Tempo. 96 (150) is normal |
-| W | Pulse width 0-3, or 0-7 on the VRC6. On noise, 1 is metallic |
+| T | Tempo. 150 is normal |
+| W | Y is the pulse width 0-3, or 0-7 on the VRC6. On noise, 1 is metallic |
 
 These are only on the NES:
 
 | | Command | Value |
 | --- | --- | --- |
 | 1, 2 | Up, down | Slides Y semitones up or down at speed X |
-| 3 | Glide | Glides to every new note at this speed, until 00 |
-| 7 | Tremolo | X speed, Y depth, until 00 |
-| I | Fade | Volume up by X or down by Y, until 00 |
+| 3 | Glide | Glides to every new note at this speed, until 0 |
+| 7 | Tremolo | X speed, Y depth, until 0.0 |
+| I | Fade | Volume up by X or down by Y, until 0.0 |
 | J | Jump | Goes on with this frame |
 | N | Speed | Ticks in each row |
-| Y | Sample speed | 0F is the fastest |
+| Y | Sample speed | 0-15, and 15 is the fastest |
 
 The Game Boy's A, G, M and O have no NES version: there are no tables or grooves, and the NES sound is mono.
 
 ## The Genesis tracker
 
-Songs, chains, phrases, tables and grooves work as in the Game Boy tracker, described below. There is room for 1022
-phrases, so their numbers go on with 100 after FD. SONG has ten columns: go right,
-or drag sideways, for the ones after the fourth.
+Songs, chains, phrases, tables and grooves work as in the Game Boy tracker, described below. SONG has ten
+columns: go right, or drag sideways, for the ones after the fourth.
 
 | Channel | Sound |
 | --- | --- |
@@ -115,18 +116,18 @@ rests meanwhile. STEPS uses the chip's own three pitches, and SQ3 follows what S
 the wobble that LFO.VB and LFO.TR on INST use. The chip has one for all channels.
 
 A, B, C, D, E, F, G, H, K, L, O, P, R, T, V and Z do what the [list below](#commands) says. O works on the FM channels, as
-the squares and the noise are always in the middle. M and S have no Genesis version. W picks the FM algorithm, 0-7, and on
-noise 1 is metallic. These are only on the Genesis, except Y, which the NES has too:
+the squares and the noise are always in the middle. M and S have no Genesis version. With W, Y picks the FM algorithm, 0-7,
+and on noise 1 is metallic. These are only on the Genesis, except Y, which the NES has too:
 
 | | Command | Value |
 | --- | --- | --- |
 | I | Level | Operator X, 1-4, gets level Y. F is the loudest |
 | Q | Multiple | Operator X, 1-4, gets multiple Y |
-| U | Tone | 01-7F brighter, 80-FF darker |
+| U | Tone | Above 0 brighter, below 0 darker |
 | X | Feedback | 0-7, rougher with each step |
 | J | LFO depth | X tremolo 0-3, Y vibrato 0-7 |
 | N | LFO speed | 1-8, 0 turns it off |
-| Y | Sample speed | 0F is the fastest |
+| Y | Sample speed | 0-15, and 15 is the fastest |
 
 Everything from here on is about the Game Boy tracker. The buttons do the same in all three.
 
@@ -146,6 +147,27 @@ opens with a demo song, so press START to hear it first. Then:
 
 The song you are working on is also kept when you leave the app.
 
+## Organizing phrases
+
+Phrases and chains are numbered 0 to 9999, and so are the rows of a song. Nobody has filled that yet. These help you keep
+track of them, on all three systems. On the NES they are for patterns, on SONG and PATT.
+
+- **NEW>** at the lower right adds one where you are: on CHAN and PHRS a new phrase right after this one in the chain, on
+  SONG a new chain with a new phrase in it, on the next empty row.
+- **COPY>** puts a copy in the place of the phrase or chain under the cursor. Change the copy, and the other places keep the
+  original.
+- **LIST>** shows the phrases of a channel in the order the song plays them, under the song row, part and chain they are
+  in. Each has its number, a small picture of its notes, its name, and how often the song plays it, such as 3X. Go left and
+  right for the other channels. REST has the phrases that the song doesn't play. A opens a phrase, START plays it, B +
+  up/down jumps to the next place in the song, and B takes its number, to put into a chain with SELECT + A. In REST, B + A
+  empties a phrase.
+- **Names.** Tap the title of a phrase to name it. On SONG, tap the number of a row to name the part of the song that starts
+  there, such as VERSE. The names show up in the list, on CHAN and in the bottom line.
+- **The bottom line** says where the open phrase plays: "PU1 ROW 4 VERSE 3X" is channel PU1, song row 4, in the part VERSE,
+  and three times in the whole song. When you change a phrase that plays in more places than one, the app says so once.
+- **SORT NUMBERS** on PROJ gives chains and phrases new numbers in the order the song plays them. Each channel starts at a
+  new hundred. The song sounds the same, and UNDO brings the old numbers back.
+
 ## Channels
 
 Each channel makes one kind of sound, as on a Game Boy. The app picks a fitting instrument when you add a note.
@@ -159,11 +181,11 @@ Each channel makes one kind of sound, as on a Game Boy. The app picks a fitting 
 ## Synths and waves
 
 A WAVE instrument runs through a set of 16 small waves while a note plays, and that movement shapes the sound.
-There are 16 of these sets, called synths. The SYNTH setting on the instrument picks one.
+These sets are called synths. The SYNTH setting on the instrument picks one.
 
 **Let the app make the waves (SYNT).** Pick a SHAPE and a FILTER, then set VOLUME, CUTOFF and WARP for the first
 wave and for the 16th. The app fills in the ones between. Hold A while you change a value to hear it. For a
-"bwow" bass, use SAW and LOWP with CUTOFF at FF for the first wave and 20 for the last.
+"bwow" bass, use SAW and LOWP with CUTOFF at 255 for the first wave and 32 for the last.
 
 **Draw them yourself (WAVE).** Draw with a finger, or fill the wave with SINE, TRI, SAW or SQUARE. COPY TO ALL 16
 gives one steady sound. To make it move, tap the small waves at the bottom and draw each one. Changing a setting
@@ -185,8 +207,8 @@ your own presets.
 
 The app comes with a pulse kick, toms, basses, a lead, noise drums and more. TALK says "ah-ee-oh". Its waves hold the
 overtones of a singing voice, so they show up as drawn waves on WAVE. TALK SLIDERS is as near as the SYNT settings get
-by themselves. To make a note start on another vowel, give it the F command: F00 is ah, F04 eh, F06 ee, F0C oh and
-F0F oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and C-6.
+by themselves. To make a note start on another vowel, give it the F command: 0 is ah, 4 eh, 6 ee, 12 oh and
+15 oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and C-6.
 
 ## Controls
 
@@ -197,7 +219,7 @@ F0F oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and 
 | A twice on an empty spot | Use a new chain, phrase, instrument or table |
 | A twice on an instrument number in a phrase | Make a new instrument that fits the channel. Hold A + right past the last one does the same |
 | Hold A + left/right | Change the value by 1 |
-| Hold A + up/down | Change the value by 16, or a note by an octave |
+| Hold A + up/down | Change the value by 10, a note by an octave, or the first half of a pair |
 | Hold B + A | Delete |
 | Hold B + direction pad | Go to the next phrase, chain, channel or number |
 | START | Play or stop what is on the screen |
@@ -219,7 +241,7 @@ On a keyboard: arrow keys, X for A, Z for B, left Shift for SELECT and Enter for
 
 | Tab | Screen |
 | --- | --- |
-| SONG | Which chains each channel plays. Drag to scroll |
+| SONG | Which chains each channel plays. Drag to scroll. Tap a row's number to name a part |
 | CHAN | The phrases in a chain. TSP moves a phrase up or down in semitones |
 | PHRS | Notes, instruments and commands |
 | INST | The sound of an instrument |
@@ -232,28 +254,37 @@ On a keyboard: arrow keys, X for A, Z for B, left Shift for SELECT and Enter for
 
 ## Commands
 
-Numbers are in hexadecimal. X is the first digit and Y the second.
+Most values are plain numbers, and P, F and U go below 0 too. Some values are two small ones in one, such as the speed and the
+depth of a vibrato. Those are shown with a dot between them: 4.7 is X = 4 and Y = 7. Each half goes from 0 to 15, where A to
+F stand for 10 to 15. Hold A and press left or right to change Y, and up or down to change X. A letter looks the same on every
+system, except J.
+
+| Shown as | Commands |
+| --- | --- |
+| A number | A, D, G, H, K, L, N, T, X, Y, 3, and J on the NES |
+| + or - | F, P, U |
+| Two halves | B, C, E, I, M, O, Q, R, S, V, W, Z, 1, 2, 7, and J on the Genesis |
 
 | | Command | Value |
 | --- | --- | --- |
-| A | Table | Table to start, 20 stops it |
+| A | Table | Table to start. OFF, before 0, stops it |
 | B | Maybe | X is the chance that the note plays. In a table, the chance of hopping to row Y |
 | C | Chord | Adds X and Y semitones in quick turns |
 | D | Delay | Ticks to wait |
 | E | Envelope | X is the volume, Y 1-7 fades out and 9-F fades in. On waves and kits, volume 0-3 |
 | F | Finetune | On waves, moves to another frame |
 | G | Groove | Groove to use |
-| H | Hop | 0Y goes to row Y of the next phrase, FF stops. In a table, hops X times, or forever with 0 |
+| H | Hop | Goes to that row of the next phrase. END stops. In a table, 2>05 hops to row 5 twice, and 05 forever |
 | K | Kill | Ticks until the note stops |
 | L | Slide | Slides to this note over that many ticks |
 | M | Master volume | X left, Y right, 0-7 |
-| O | Output | 1 left, 2 right, 3 both |
-| P | Pitch bend | 01-7F up, 80-FF down |
+| O | Output | Y is 1 for left, 2 for right, 3 for both |
+| P | Pitch bend | Above 0 up, below 0 down |
 | R | Retrigger | X changes the volume, Y is the ticks between hits |
 | S | Sweep | X is the time, Y 1-7 goes down and 9-F up, fastest at 1 and 9. On pulses it only works on PU1. On noise, changes the pitch |
 | T | Tempo | Beats per minute |
 | V | Vibrato | X speed, Y depth |
-| W | Wave | Pulse width 0-3. On waves, X speed and Y length |
+| W | Wave | Y is the pulse width 0-3. On waves, X speed and Y length |
 | Z | Random | Repeats the last command with random changes up to X and Y |
 
 ## How close it is to the real chips
@@ -282,8 +313,10 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
 
 | File | What is in it |
 | --- | --- |
-| `Song.kt`, `NesSong.kt`, `GenSong.kt` | Song data |
-| `Chip.kt` | The `.chip` file format, shared by all systems. Older files are updated when the app starts |
+| `Cells.kt` | What every song is made of: numbered cells, with undo and files |
+| `ChainSong.kt`, `Song.kt`, `GenSong.kt`, `NesSong.kt` | Song data |
+| `PhraseList.kt`, `Values.kt` | The list of phrases, and how numbers look and change |
+| `Chip.kt` | The `.chip` file format, shared by all systems. Files from older versions still open |
 | `Deck.kt` | What a tracker needs to be part of the app |
 | `NesEngine.kt`, `NesTracker.kt`, `NesDemo.kt` | The NES sound chips, screens, instruments and demo song |
 | `Ym2612.kt`, `GenEngine.kt` | The Genesis sound chips and their sequencer |

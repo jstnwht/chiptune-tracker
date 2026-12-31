@@ -1,0 +1,118 @@
+package app.chiptune.tracker
+
+import app.chiptune.tracker.Song.Companion.NONE
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Many phrases, finding them again, and files. */
+class OrganizeTest {
+    private fun file(n: String) = javaClass.getResourceAsStream("/$n")!!.readBytes()
+    private fun sound(s: Song) = java.io.ByteArrayOutputStream().also { o -> Engine.export(s, 22050) { b, n -> for (i in 0 until n * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray()
+
+    @Test fun songsFromBeforeStillOpen() {
+        val demo = Song().also { Demo.fill(it) }
+        for (n in listOf("old-gb.chip", "oldest-gb.chip")) { val s = Song(); assertTrue(s.fromBytes(file(n))); assertTrue(n, s.same(demo.moment())) }
+        val g = GenSong(); assertTrue(g.fromBytes(file("old-genesis.chip"))); assertTrue(g.same(GenSong().also { GenDemo.fill(it) }.moment()))
+        val n = NesSong(); assertTrue(n.fromBytes(file("old-nes.chip"))); assertTrue(n.same(NesSong().also { NesDemo.fill(it) }.moment()))
+        for (s in listOf(demo, g, n)) {
+            val was = s.moment(); val b = when (s) { is Song -> s.toBytes(); is GenSong -> s.toBytes(); else -> (s as NesSong).toBytes() }
+            when (s) { is Song -> { s.clear(); assertTrue(s.fromBytes(b)) }; is GenSong -> { s.clear(); assertTrue(s.fromBytes(b)) }; is NesSong -> { s.clear(); assertTrue(s.fromBytes(b)) } }
+            assertTrue(s.same(was)); println("file ${b.size} bytes")
+        }
+    }
+
+    /** 3000 different phrases in 1500 chains, played, saved and opened. */
+    @Test fun aSongHasRoomForThousands() {
+        val s = GenSong(); val S = GenSong
+        for (r in 0 until 1500) {
+            val c = s.newChain(r, 0); assertEquals(1, s.newPhrase(c, 5))
+            for (p in s.steps(c)) { s[S.phrase(p)] = 20 + p % 60; s[S.phrase(p) + 1] = 0; s[S.phrase(p, 9)] = 20 + p / 60 }
+        }
+        assertEquals(1500, s.length()); val parts = s.parts(0); assertEquals(3000, parts.size); assertEquals(3000, parts.map { it.number }.toSet().size)
+        val back = GenSong(); assertTrue(back.fromBytes(s.toBytes())); assertTrue(back.same(s.moment()))
+        val e = GenEngine(back, 22050, 1); e.playSong(1490); e.render(ShortArray(4410), 2205); assertEquals(parts.first { it.row == 1490 }.number, e.voices[0].phrase)
+    }
+
+    @Test fun sortingChangesNumbersButNotTheSound() {
+        val s = Song().also { Demo.fill(it) }; val was = sound(s)
+        s[Song.CHAIN + 77 * 32] = 900; s[Song.PHRASE + 900 * 64] = 12; s.setPhraseName(900, "KEEP")
+        val names = (0..3).map { c -> s.parts(c).size }
+        s.sortNumbers()
+        assertArrayEquals(was, sound(s))
+        for (c in 0..3) { val n = s.parts(c); assertEquals(names[c], n.size); assertEquals(n.map { it.number }.sorted(), n.map { it.number }); assertEquals(0, n[0].number % 100) }
+        assertEquals(listOf("KEEP"), s.spare().map { s.phraseName(it.number) })
+        val n = NesSong().also { NesDemo.fill(it) }
+        fun out() = java.util.Arrays.hashCode(java.io.ByteArrayOutputStream().also { o -> NesEngine.export(n, 22050) { b, k -> for (i in 0 until k * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray())
+        val heard = out(); n.sortNumbers(); assertEquals(heard, out())
+    }
+
+    private val song = Song().also { Demo.fill(it) }
+    private val engine = Engine(song, 48000, 1)
+    private val host = FakeHost()
+    private var now = 0L
+    private val t = Tracker(song, engine, host).also { it.clock = { now } }
+    private fun tap(vararg b: Btn) { now += 3000; b.forEach { t.press(it) }; b.reversed().forEach { t.release(it) } }
+    private fun touch(x: Int, y: Int) { now += 3000; t.tap(x, y) }
+    private val new = 155; private val copy = 165; private val list = 175
+
+    @Test fun newAndCopyOnTheGameBoy() {
+        val first = song[Song.SONG]; val steps = song.steps(first)
+        t.goTo(Screen.CHAIN); touch(140, new)                                  // after the step under the cursor
+        assertEquals(steps.size + 1, song.steps(first).size); val added = song.steps(first)[1]
+        assertFalse(added in steps); assertTrue(song.phraseEmpty(added)); assertEquals(steps[0], song.steps(first)[0])
+        t.undo(); assertEquals(steps, song.steps(first))
+        t.goTo(Screen.SONG); t.goTo(Screen.PHRASE); touch(140, copy)
+        val own = song.steps(first)[0]; assertNotEquals(steps[0], own)
+        assertArrayEquals(song.cells(Song.PHRASE + steps[0] * 64, Song.PHRASE + steps[0] * 64 + 64), song.cells(Song.PHRASE + own * 64, Song.PHRASE + own * 64 + 64))
+        t.goTo(Screen.SONG); val at = Song.SONG + (0 until 1000).first { song[Song.SONG + it * 4] == NONE } * 4
+        touch(140, new); val made = song[at]; assertEquals(1, song.steps(made).size); assertEquals(1, song.chainUses(made))
+        touch(140, copy); assertNotEquals(made, song[at]); assertEquals(song.steps(made), song.steps(song[at]))
+    }
+
+    @Test fun theListFindsPhrases() {
+        touch(140, list); assertEquals(Screen.LIST, t.screen); t.draw(Pixels())
+        val parts = song.parts(0)
+        tap(Btn.DOWN); tap(Btn.B)                                              // takes the number of the second one
+        tap(Btn.A); assertEquals(Screen.PHRASE, t.screen)
+        now += 3000; val note = song[Song.PHRASE + parts[1].number * 64]; tap(Btn.B, Btn.A); assertEquals(0, song[Song.PHRASE + parts[1].number * 64]); if (note != 0) t.undo()
+        assertTrue(t.back()); assertEquals(Screen.LIST, t.screen)
+        tap(Btn.START); engine.render(ShortArray(960), 480); assertTrue(engine.playing); tap(Btn.START)
+        // One that the song doesn't play is on the last page, and only there it can be emptied.
+        song[Song.PHRASE + 500 * 64] = 40
+        t.goTo(Screen.SONG); touch(140, list); tap(Btn.B, Btn.A); assertEquals(parts.size, song.parts(0).size)
+        tap(Btn.LEFT); tap(Btn.B); tap(Btn.B, Btn.A); assertTrue(song.phraseEmpty(500))
+    }
+
+    @Test fun namesAndWarnings() {
+        val shared = (0..3).flatMap { song.parts(it) }.first { it.uses > 1 }
+        t.goTo(Screen.PHRASE); touch(30, 4); assertEquals("TYPED", song.phraseName(song[Song.CHAIN + song[Song.SONG] * 32]))
+        t.goTo(Screen.SONG); touch(4, 45); assertEquals("TYPED", song.rowName(2)); assertEquals("TYPED", song.partName(3)); assertEquals("", song.partName(1))
+        // Named parts and phrases are in the file.
+        val s = Song(); assertTrue(s.fromBytes(song.toBytes())); assertEquals("TYPED", s.partName(9))
+        assertEquals(shared.uses, song.uses(shared.number))
+    }
+
+    @Test fun newAndCopyOnTheNes() {
+        val s = NesSong().also { NesDemo.fill(it) }; val e = NesEngine(s, 48000); val n = NesTracker(s, e, FakeHost()); var time = 0L; n.clock = { time }
+        fun tapAt(x: Int, y: Int) { time += 3000; n.tap(x, y) }
+        val was = s[s.order(0, 0)]
+        n.goTo(NesTracker.Page.PATTERN); tapAt(140, copy); val own = s[s.order(0, 0)]; assertNotEquals(was, own)
+        assertArrayEquals(s.cells(s.cell(0, was, 0), s.cell(0, was, 64)), s.cells(s.cell(0, own, 0), s.cell(0, own, 64)))
+        tapAt(140, new); assertTrue(s.patternEmpty(0, s[s.order(0, 0)])); n.undo(); n.undo(); assertEquals(was, s[s.order(0, 0)])
+        tapAt(140, list); assertEquals(NesTracker.Page.LIST, n.page); n.draw(Pixels()); n.press(Btn.A); n.releaseAll(); assertEquals(NesTracker.Page.PATTERN, n.page)
+        n.goTo(NesTracker.Page.SONG); tapAt(4, 25); assertEquals("TYPED", s.frameName(0))
+        // Removing and adding frames keeps the names with their parts.
+        s.setFrameName(1, "NEXT"); n.goTo(NesTracker.Page.SONG); n.press(Btn.B); n.press(Btn.A); n.releaseAll(); assertEquals("NEXT", s.frameName(0))
+    }
+
+    @Test fun valuesReadTheSameEverywhere() {
+        assertEquals("4.7", Values.text('V', 0x47)); assertEquals("120", Values.text('T', 120)); assertEquals("-3", Values.text('P', 0xFD)); assertEquals("END", Values.text('H', 255))
+        assertEquals("OFF", Values.text('A', ChainSong.STOP)); assertEquals("12", Values.text('A', 12)); assertEquals("2>05", Values.text('H', 0x25)); assertEquals("3.7", Values.text('C', 0x37, true))
+        for (c in (Cmd.LETTERS + GenCmd.LETTERS + Fx.LETTERS).toSet() - '-') for (nes in listOf(false, true)) {
+            var v = Values.step(c, 0, 0, 0, nes)
+            repeat(400) { v = Values.step(c, v, if (it % 3 == 0) -1 else 1, if (it % 7 == 0) -1 else if (it % 5 == 0) 1 else 0, nes); assertTrue("$c $v", Values.text(c, v, nes).length <= 4 && (v == NONE || v in 0..9999)) }
+        }
+        // Down from the first table stops tables, and up starts them again.
+        assertEquals(ChainSong.STOP, Values.step('A', 0, -1, 0)); assertEquals(0, Values.step('A', ChainSong.STOP, 1, 0))
+    }
+}

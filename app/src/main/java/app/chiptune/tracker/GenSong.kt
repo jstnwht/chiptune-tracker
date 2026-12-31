@@ -1,178 +1,88 @@
 package app.chiptune.tracker
 
-/** A Sega Genesis song: chains, phrases, instruments, tables and grooves as in [Song], for ten channels. */
-class GenSong {
-    val d = ByteArray(SIZE)
-
+/** A Sega Genesis song: chains, phrases, tables and grooves as in [Song], for ten channels, and FM instruments. */
+class GenSong : ChainSong(SIZE, CHANNELS, ISIZE, I_TABLE, GenCmd.LETTERS) {
     init { clear() }
 
-    operator fun get(a: Int) = d[a].toInt() and 0xFF
-    operator fun set(a: Int, v: Int) { d[a] = v.toByte() }
-
-    var name: String
-        get() = readText(NAME, 16)
-        set(v) = writeText(NAME, 16, v)
-
-    val bpm get() = Song.bpmOf(this[TEMPO])
-
-    fun instrName(i: Int) = readText(INSTR_NAME + i * 8, 5)
-    fun setInstrName(i: Int, v: String) = writeText(INSTR_NAME + i * 8, 5, v)
-
-    private fun readText(a: Int, n: Int): String {
-        val sb = StringBuilder()
-        for (i in 0 until n) { val c = this[a + i]; if (c == 0) break; sb.append(c.toChar()) }
-        return sb.toString()
-    }
-
-    private fun writeText(a: Int, n: Int, v: String) {
-        val s = v.uppercase().filter { it in ' '..'_' }
-        for (i in 0 until n) this[a + i] = if (i < s.length) s[i].code else 0
-    }
-
     fun clear() {
-        d.fill(0)
+        wipe()
         this[TEMPO] = 128
         this[MODEL] = 1
         name = "UNTITLED"
-        d.fill(-1, SONG, SONG + ROWS * CHANNELS)
-        for (i in 0 until CHAINS * 16) this[CHAIN + i * 2] = NONE
-        for (p in ALL_PHRASES) for (r in 0..15) this[phrase(p, r) + 1] = NONE
-        for (i in 0 until 64) resetInstr(i, 0)
-        for (g in 0 until 32) { this[GROOVE + g * 16] = 6; this[GROOVE + g * 16 + 1] = 6 }
     }
 
-    fun resetInstr(i: Int, type: Int) = System.arraycopy(defaultInstr(type), 0, d, INSTR + i * ISIZE, ISIZE)
+    override fun plays(ch: Int, type: Int) = GenSong.plays(ch, type)
+    override fun defaultInstr(type: Int) = GenSong.defaultInstr(type)
 
-    fun instrType(i: Int) = this[INSTR + (i and 63) * ISIZE + I_TYPE] and 3
+    override fun blank(a: Int) = if (a in INSTR until INSTR + INSTRS * ISIZE) FIRST_INSTR[(a - INSTR) % ISIZE] else if (a in INSTR until SONG) 0 else super.blank(a)
 
-    /** The phrase number in a step of a chain. [a] is the address of the step; the number's third digit is kept elsewhere. */
-    fun step(a: Int) = this[a] or (this[CHAIN_HIGH + (a - CHAIN) / 2] shl 8)
-    fun setStep(a: Int, p: Int) { this[a] = p and 255; this[CHAIN_HIGH + (a - CHAIN) / 2] = p shr 8 }
-
-    // ---- finding free slots -------------------------------------------------------------
-
-    fun chainEmpty(c: Int) = (0 until 16).all { this[CHAIN + (c * 16 + it) * 2] == NONE }
-    fun phraseEmpty(p: Int) = (0 until 16).all {
-        val a = phrase(p, it)
-        this[a] == 0 && this[a + 1] == NONE && this[a + 2] == 0
-    }
-
-    fun freeChain(): Int {
-        val used = BooleanArray(256)
-        for (i in 0 until ROWS * CHANNELS) used[this[SONG + i]] = true
-        return (0 until CHAINS).firstOrNull { !used[it] && chainEmpty(it) } ?: -1
-    }
-
-    fun freePhrase(): Int {
-        val used = BooleanArray(PHRASES)
-        for (i in 0 until CHAINS * 16) used[step(CHAIN + i * 2)] = true
-        return ALL_PHRASES.firstOrNull { !used[it] && phraseEmpty(it) } ?: -1
-    }
-
-    fun freeInstr(except: Int = -1): Int {
-        val used = BooleanArray(256)
-        for (p in ALL_PHRASES) for (r in 0..15) used[this[phrase(p, r) + 1]] = true
-        return (0 until 64).firstOrNull { it != except && !used[it] && instrUntouched(it) } ?: -1
-    }
-
-    /** Whether an instrument has no name and still has the settings that its type starts with. */
-    fun instrUntouched(i: Int): Boolean {
-        val def = defaultInstr(instrType(i))
-        return instrName(i).isEmpty() && (0 until ISIZE).all { d[INSTR + i * ISIZE + it] == def[it] }
-    }
-
-    /** The numbers that a command has in phrases and tables. */
-    private fun mentioned(letter: Char): Set<Int> {
-        val c = GenCmd.id(letter); val out = HashSet<Int>()
-        for (p in ALL_PHRASES) for (r in 0..15) { val a = phrase(p, r); if (this[a + 2] == c) out += this[a + 3] }
-        for (i in 0 until 32 * 16) for (k in intArrayOf(2, 4)) if (this[TABLE + i * 6 + k] == c) out += this[TABLE + i * 6 + k + 1]
-        return out
-    }
-
-    fun freeGroove(): Int {
-        val used = mentioned('G').map { it and 31 }
-        return (1 until 32).firstOrNull { g -> g !in used && (0 until 16).all { this[GROOVE + g * 16 + it] == if (it < 2) 6 else 0 } } ?: -1
-    }
-
-    fun freeTable(except: List<Int> = emptyList()): Int {
-        val used = BooleanArray(256)
-        for (t in mentioned('A') + except) used[t] = true
-        for (i in 0 until 64) used[this[INSTR + i * ISIZE + I_TABLE]] = true
-        return (0 until 32).firstOrNull { t -> !used[t] && (0 until 96).all { d[TABLE + t * 96 + it].toInt() == 0 } } ?: -1
+    override fun clean(a: Int, v: Int) = when (a) {
+        LFO -> if (v > 8) 0 else v
+        MODEL -> v.coerceAtMost(1)
+        in INSTR until SONG -> ((a - INSTR) % ISIZE).let { if (it == I_TABLE) (if (v < TABLES) v else NONE) else if (it == I_TYPE) v and 3 else v.coerceAtMost(MOST[it]) }
+        else -> super.clean(a, v)
     }
 
     // ---- file format --------------------------------------------------------------------
 
-    fun toBytes() = Chip.write(Chip.GENESIS, d)
+    fun toBytes() = Chip.write(Chip.GENESIS, this)
 
     /** Returns false, leaving the song untouched, when [b] is not a valid Genesis song file. */
     fun fromBytes(b: ByteArray): Boolean {
-        // Songs from before there were more than 254 phrases end where the others begin.
-        val buf = Chip.read(b, Chip.GENESIS, SIZE) ?: (Chip.read(b, Chip.GENESIS, CHAIN_HIGH) ?: return false).copyOf(SIZE).also {
-            for (p in 256 until PHRASES) for (r in 0..15) it[phrase(p, r) + 1] = -1
-        }
-        sanitize(buf)
-        System.arraycopy(buf, 0, d, 0, SIZE)
+        val was = moment()
+        if (Chip.read(b, Chip.GENESIS, this)) return true
+        back(was)
+        old(Chip.readOld(b, Chip.GENESIS, OLD_SIZE) ?: Chip.readOld(b, Chip.GENESIS, OLD_HIGH) ?: return false)
         return true
     }
 
-    /** Clamps values from a file so that no reference can point outside the song. */
-    private fun sanitize(b: ByteArray) {
+    /** Takes over a song from the time when everything was one byte. First there were 254 phrases, and then 1022. */
+    private fun old(b: ByteArray) {
         fun u(a: Int) = b[a].toInt() and 0xFF
-        if (u(LFO) > 8) b[LFO] = 0
-        if (u(MODEL) > 1) b[MODEL] = 1
-        for (i in 0 until ROWS * CHANNELS) if (u(SONG + i) >= CHAINS) b[SONG + i] = -1
-        for (i in 0 until CHAINS * 16) {
-            if (u(CHAIN_HIGH + i) >= PHRASES / 256) b[CHAIN_HIGH + i] = 0
-            if (u(CHAIN_HIGH + i) == 0 && u(CHAIN + i * 2) == 254) b[CHAIN + i * 2] = -1
+        clear()
+        this[TEMPO] = u(0).let { if (it < 40) it + 256 else it }; this[TRANSPOSE] = u(1)
+        this[LFO] = u(2).let { if (it > 8) 0 else it }; this[MODEL] = u(3).coerceAtMost(1)
+        for (i in 0..15) this[NAME + i] = u(16 + i) and 127
+        val chains = 64 + 2560; val phrases = chains + 254 * 32; val instrs = phrases + 254 * 64; val names = instrs + 4096
+        for (i in 0 until 2560) this[SONG + i] = u(64 + i).let { if (it < 254) it else NONE }
+        val more = b.size > OLD_HIGH
+        for (i in 0 until 254 * 16) {
+            val p = u(chains + i * 2) + if (more) u(OLD_HIGH + i) * 256 else 0
+            this[CHAIN + i * 2] = if (p < 1024 && p != 254 && p != 255) p else NONE; this[CHAIN + i * 2 + 1] = u(chains + i * 2 + 1)
         }
-        for (p in ALL_PHRASES) for (r in 0..15) {
-            val a = phrase(p, r)
-            if (u(a) > NOTE_MAX) b[a] = 0
-            if (u(a + 1) > 63) b[a + 1] = -1
-            if (u(a + 2) >= GenCmd.LETTERS.length) b[a + 2] = 0
-        }
-        for (i in 0 until 64) cleanInstr(b, INSTR + i * ISIZE)
-        for (i in 0 until 32 * 16) for (c in intArrayOf(2, 4))
-            if (u(TABLE + i * 6 + c) >= GenCmd.LETTERS.length) b[TABLE + i * 6 + c] = 0
+        for (p in 0 until 254) oldPhrase(p, b, phrases + p * 64)
+        if (more) for (p in 256 until 1024) oldPhrase(p, b, OLD_HIGH + 254 * 16 + (p - 256) * 64)
+        for (i in 0 until 64) putInstr(i, b.copyOfRange(instrs + i * ISIZE, instrs + (i + 1) * ISIZE).also { cleanInstr(it, 0) })
+        oldTables(b, names, names + 512, names + 512 + 3072)
     }
 
     companion object {
-        const val NONE = 0xFF
-        const val NOTE_MAX = 108
+        const val NONE = Cells.NONE
+        const val NOTE_MAX = ChainSong.NOTE_MAX
         const val CHANNELS = 10
-        const val ROWS = 256
-        const val CHAINS = 254
-        /** Phrase numbers go up to here. 0FE and 0FF are not used, as 0FF stands for an empty step. */
-        const val PHRASES = 1024
-        private const val FIRST_PHRASES = 254
-        val ALL_PHRASES = (0 until FIRST_PHRASES) + (256 until PHRASES)
-        /** Bytes in an instrument. */
+        /** Cells in an instrument. */
         const val ISIZE = 64
 
-        const val TEMPO = 0
-        const val TRANSPOSE = 1
+        const val TEMPO = ChainSong.TEMPO
+        const val TRANSPOSE = ChainSong.TRANSPOSE
         /** 0 is off, 1 to 8 are the chip's eight speeds. There is one LFO for all channels. */
         const val LFO = 2
         /** 1 for the first Genesis model's soft output filter, 0 for the bare chips. */
         const val MODEL = 3
-        const val NAME = 16
-        const val SONG = 64
-        const val CHAIN = SONG + ROWS * CHANNELS
-        const val PHRASE = CHAIN + CHAINS * 16 * 2
-        const val INSTR = PHRASE + FIRST_PHRASES * 16 * 4
-        const val INSTR_NAME = INSTR + 64 * ISIZE
-        const val TABLE = INSTR_NAME + 64 * 8
-        const val GROOVE = TABLE + 32 * 16 * 6
-        /** The third digit of the phrase numbers in chains, and after that the phrases that have one. */
-        const val CHAIN_HIGH = GROOVE + 32 * 16
-        private const val MORE_PHRASES = CHAIN_HIGH + CHAINS * 16
-        const val SIZE = MORE_PHRASES + (PHRASES - 256) * 16 * 4
+        const val NAME = ChainSong.NAME
+        const val CHAIN = ChainSong.CHAIN
+        const val PHRASE = ChainSong.PHRASE
+        const val TABLE = ChainSong.TABLE
+        const val GROOVE = ChainSong.GROOVE
+        const val INSTR_NAME = ChainSong.INSTR_NAME
+        const val INSTR = ChainSong.INSTR
+        const val SONG = ChainSong.SONG
+        const val SIZE = SONG + MANY * CHANNELS
+        private const val OLD_HIGH = 64 + 2560 + 254 * 32 + 254 * 64 + 4096 + 512 + 3072 + 512
+        private const val OLD_SIZE = OLD_HIGH + 254 * 16 + 768 * 64
 
         /** The address of a row in a phrase: note, instrument, command and value. */
-        fun phrase(p: Int, row: Int = 0) = (if (p < 256) PHRASE + p * 64 else MORE_PHRASES + (p - 256) * 64) + row * 4
-        /** The phrase number [by] steps away, passing over the two that aren't used. */
-        fun nextPhrase(p: Int, by: Int) = ((if (p < 256) p else p - 2) + by).coerceIn(0, ALL_PHRASES.size - 1).let { if (it < FIRST_PHRASES) it else it + 2 }
+        fun phrase(p: Int, row: Int = 0) = PHRASE + (p * 16 + row) * 4
 
         const val T_FM = 0
         const val T_SQUARE = 1
@@ -250,18 +160,25 @@ class GenSong {
             intArrayOf(level, mult, detune + 3, attack, decay, sustain, fade, release, key, 0, loop).forEachIndexed { i, v -> b[I_OP + n * OSIZE + i] = v.toByte() }
         }
 
-        fun cleanInstr(b: ByteArray, a: Int) {
-            fun cap(at: Int, max: Int) { if (b[a + at].toInt() and 0xFF > max) b[a + at] = max.toByte() }
-            b[a] = (b[a].toInt() and 3).toByte()
-            if (b[a + I_TABLE].toInt() and 0xFF > 31) b[a + I_TABLE] = -1
-            cap(I_PAN, 3); cap(I_TSP, 1); cap(I_VIBTYPE, 2); cap(I_ALG, 7); cap(I_FB, 7); cap(I_PMS, 7); cap(I_AMS, 3)
-            cap(I_METAL, 1); cap(I_RATE, 2); cap(I_SPEED, 15)
-            for (o in 0..3) for (i in 0 until OSIZE) cap(I_OP + o * OSIZE + i, O_MAX[i])
+        /** The highest value of each setting. */
+        private val MOST = IntArray(ISIZE) { i ->
+            when (i) {
+                I_TYPE, I_PAN, I_AMS -> 3; I_TSP, I_METAL -> 1; I_VIBTYPE, I_RATE -> 2; I_ALG, I_FB, I_PMS -> 7; I_SPEED -> 15
+                in I_OP until I_OP + 4 * OSIZE -> O_MAX[(i - I_OP) % OSIZE]
+                else -> 255
+            }
         }
+
+        fun cleanInstr(b: ByteArray, a: Int) {
+            b[a] = (b[a].toInt() and 3).toByte()
+            if (b[a + I_TABLE] !in 0..31) b[a + I_TABLE] = -1
+            for (i in 0 until ISIZE) if (i != I_TABLE && b[a + i].toInt() and 0xFF > MOST[i]) b[a + i] = MOST[i].toByte()
+        }
+        private val FIRST_INSTR = defaultInstr(T_FM).map { it.toInt() and 0xFF }.toIntArray().also { it[I_TABLE] = NONE }
 
         private val NAMES = arrayOf("C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-")
         /** A name means the same pitch as on the Game Boy, but the notes start two octaves lower. */
-        fun noteName(n: Int) = if (n == 0) "---" else NAMES[(n - 1) % 12] + "123456789"[((n - 1) / 12).coerceAtMost(8)]
+        fun noteName(n: Int) = if (n == 0) "---" else NAMES[(n - 1) % 12] + (((n - 1) / 12).coerceAtMost(8) + 1)
     }
 }
 
@@ -269,13 +186,13 @@ class GenSong {
 object GenCmd {
     const val LETTERS = "-ABCDEFGHKLOPRTVWZIJNQUXY"
     val HELP = arrayOf(
-        "", "TABLE XX  20=STOP", "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE XX TICKS",
-        "VOL X,1-7 DN,9-F UP", "FINETUNE", "GROOVE XX", "HOP ROW Y  FF=STOP",
-        "KILL AFTER XX TICKS", "SLIDE TO NOTE, TIME", "OUTPUT 1=L 2=R 3=LR",
-        "PITCH BEND 01+ FF-", "RETRIG VOL X RATE Y", "TEMPO (HEX BPM)",
+        "", "TABLE, OR OFF", "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE, IN TICKS",
+        "VOL X,1-7 DN,9-F UP", "FINETUNE", "GROOVE", "HOP TO ROW, OR END",
+        "KILL AFTER TICKS", "SLIDE TO NOTE, TICKS", "OUTPUT 1=L 2=R 3=LR",
+        "PITCH BEND", "RETRIG VOL X RATE Y", "TEMPO, BPM",
         "VIBRATO SPEED,DEPTH", "FM ALGO / NOISE TYPE", "RANDOMIZE LAST CMD",
-        "OP X LEVEL Y (F=TOP)", "LFO: X TREM, Y VIB", "LFO SPEED 1-8, 0=OFF", "OP X MULT Y", "BRIGHTNESS 01+ FF-",
-        "FEEDBACK 0-7", "SAMPLE SPEED 0F=FAST",
+        "OP X LEVEL Y (F=TOP)", "LFO: X TREM, Y VIB", "LFO SPEED 1-8, 0=OFF", "OP X MULT Y", "BRIGHTNESS, + OR -",
+        "FEEDBACK 0-7", "SAMPLE SPEED TO 15",
     )
     fun id(c: Char) = LETTERS.indexOf(c)
 }

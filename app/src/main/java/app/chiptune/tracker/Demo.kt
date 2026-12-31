@@ -9,7 +9,7 @@ object Demo {
 
     /** Noise drums in instruments 10 to 16 and tables 1C to 1E, for [hit]. */
     fun drums(s: Song) {
-        fun ins(i: Int, name: String, env: Int, short: Int = 0, table: Int = 0xFF) {
+        fun ins(i: Int, name: String, env: Int, short: Int = 0, table: Int = Song.NONE) {
             s.resetInstr(i, Song.T_NOISE); s.setInstrName(i, name)
             s[Song.INSTR + i * 16 + Song.I_ENV] = env; s[Song.INSTR + i * 16 + Song.I_SHAPE] = short
             s[Song.INSTR + i * 16 + Song.I_TABLE] = table
@@ -17,7 +17,7 @@ object Demo {
         /** Moves the pitch a step each tick, then holds the last one. */
         fun drop(t: Int, vararg semis: Int) = semis.forEachIndexed { r, x ->
             val a = Song.TABLE + (t * 16 + r) * 6
-            s[a + 1] = x
+            s[a + 1] = x and 255
             if (r == semis.size - 1) { s[a + 2] = Cmd.id('H'); s[a + 3] = r }
         }
         ins(16, "KICK", 0xF1, table = 28); drop(28, 36, 22, 12, 6, 0, 0)

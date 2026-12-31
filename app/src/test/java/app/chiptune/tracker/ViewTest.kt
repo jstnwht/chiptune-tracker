@@ -45,13 +45,13 @@ class ViewTest {
         val v = view(1080, 2400)
         engine.playSong(2); engine.render(ShortArray(96000), 48000)
         shot(v, "song")
-        for (s in listOf(Screen.CHAIN, Screen.PHRASE, Screen.INSTR, Screen.TABLE, Screen.GROOVE, Screen.SYNTH, Screen.WAVE, Screen.PROJECT, Screen.FILES, Screen.HELP)) {
+        for (s in listOf(Screen.CHAIN, Screen.PHRASE, Screen.INSTR, Screen.TABLE, Screen.GROOVE, Screen.SYNTH, Screen.WAVE, Screen.PROJECT, Screen.FILES, Screen.LIST, Screen.HELP)) {
             tracker.goTo(s); shot(v, s.name.lowercase())
         }
         engine.stop(); engine.render(ShortArray(960), 480)
         tracker.goTo(Screen.INSTR); tracker.press(Btn.UP); tracker.release(Btn.UP); tracker.press(Btn.A); tracker.release(Btn.A); shot(v, "presets")
         tracker.goTo(Screen.HELP)
-        repeat(7) { tracker.tap(80, 100); shot(v, "help${it + 2}") }
+        repeat(10) { tracker.tap(80, 100); shot(v, "help${it + 2}") }
         val bass = Song.INSTR; song.resetInstr(0, Song.T_WAVE)
         tracker.goTo(Screen.PHRASE); shot(v, "silent"); tracker.goTo(Screen.INSTR); shot(v, "instr_wave"); song[bass] = Song.T_WAVE
         tracker.goTo(Screen.PHRASE)
@@ -65,22 +65,22 @@ class ViewTest {
             s[NesSong.VRC6] = chip
             t.goTo(NesTracker.Page.PATTERN); t.press(Btn.SELECT); t.press(Btn.START); t.releaseAll(); e.render(ShortArray(48000 * 18), 48000 * 9)
             shot(v, "nes_play$chip")
-            for (p in NesTracker.Page.entries) { t.goTo(p); shot(v, "nes_${p.tab.lowercase()}$chip") }
+            for (p in NesTracker.Page.entries) { t.goTo(p); shot(v, "nes_${p.name.lowercase()}$chip") }
             e.stop(); e.render(ShortArray(960), 480)
         }
         t.goTo(NesTracker.Page.SONG); repeat(8) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "nes_right")
         t.goTo(NesTracker.Page.PATTERN); t.press(Btn.RIGHT); t.releaseAll(); repeat(5) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "nes_second")
-        t.goTo(NesTracker.Page.HELP); repeat(8) { t.tap(80, 100); shot(v, "nes_help${it + 2}") }
+        t.goTo(NesTracker.Page.HELP); repeat(11) { t.tap(80, 100); shot(v, "nes_help${it + 2}") }
         t.goTo(NesTracker.Page.PATTERN); t.theme = 1; shot(view(2400, 1080, t), "nes_wide"); t.theme = 2; shot(view(480, 800, t), "nes_tiny"); t.theme = 3; shot(v, "nes_dusk")
         // Tabs and touches land on the right screen and note.
-        for (p in NesTracker.Page.entries) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.page) }
+        for (p in NesTracker.Page.entries.take(10)) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.page) }
     }
 
     @Test fun genesisPictures() {
         val s = GenSong().also { GenDemo.fill(it) }; val e = GenEngine(s, 48000, 1); val t = GenTracker(s, e, FakeHost()); val v = view(1080, 2400, t)
         e.playSong(1); e.render(ShortArray(48000 * 4), 48000 * 2)
         for (p in GenTracker.Page.entries.sortedBy { (it.ordinal + 5) % 10 + it.ordinal / 10 * 10 }) { t.goTo(p); shot(v, "gen_${p.name.lowercase()}") }
-        t.goTo(GenTracker.Page.HELP); repeat(7) { t.tap(80, 100); shot(v, "gen_help${it + 2}") }
+        t.goTo(GenTracker.Page.HELP); repeat(10) { t.tap(80, 100); shot(v, "gen_help${it + 2}") }
         t.goTo(GenTracker.Page.SONG); repeat(9) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "gen_right")
         t.goTo(GenTracker.Page.PHRASE); shot(v, "gen_noise"); t.goTo(GenTracker.Page.INSTR); shot(v, "gen_noise_inst")
         t.goTo(GenTracker.Page.SHAPE); shot(v, "gen_not_fm")
@@ -89,15 +89,15 @@ class ViewTest {
         for (p in GenTracker.Page.entries.take(10)) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.screen) }
     }
 
-    /** From one system to the other and back, keeping both songs, and an old song file is brought up to date. */
+    /** From one system to the other and back, keeping both songs, and an old song file still opens. */
     @Test fun changingSystemsKeepsBothSongs() {
-        val old = java.io.ByteArrayOutputStream().also { o -> o.write("CHIPTRK1".toByteArray()); java.util.zip.DeflaterOutputStream(o).use { it.write(song.d) } }.toByteArray()
+        val old = javaClass.getResourceAsStream("/oldest-gb.chip")!!.readBytes()
         val nes = NesSong().also { NesDemo.fill(it); it.name = "MINE" }.toBytes()
         val c = Robolectric.buildActivity(MainActivity::class.java).create(); val app = c.get()
         val f = File(app.filesDir, "songs/OLD+ONE.chip").apply { parentFile!!.mkdirs(); writeBytes(old) }
         c.destroy()
         val d = Robolectric.buildActivity(MainActivity::class.java).setup(); val again = d.get()
-        assertEquals("CHIPTRK2", String(f.readBytes(), 0, 8)); assertArrayEquals(song.toBytes(), again.loadSong("OLD ONE"))
+        assertArrayEquals(f.readBytes(), again.loadSong("OLD ONE"))
         val gen = GenSong().also { GenDemo.fill(it); it.name = "BLAST" }.toBytes(); assertTrue(again.openElsewhere(gen))
         assertTrue(again.openElsewhere(nes)); assertFalse(again.openElsewhere(nes)); assertFalse(again.openElsewhere(byteArrayOf(1, 2, 3)))
         d.pause().stop()

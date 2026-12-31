@@ -293,20 +293,20 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             val a = Song.CHAIN + (chain * 16 + chainRow) * 2
             val p = song[a]
             if (p == Song.NONE) return false
-            phrase = p; chainTsp = song.d[a + 1].toInt()
+            phrase = p; chainTsp = song.signed(a + 1)
             return true
         }
 
         /** Enters the first playable chain at or after [row], looping back at the end of a block. */
         fun enterSongRow(row: Int): Boolean {
             var r = row
-            for (guard in 0..256) {
-                if (r > 255 || song[Song.SONG + r * 4 + ch] == Song.NONE) {
+            for (guard in 0..ChainSong.MANY) {
+                if (r >= ChainSong.MANY || song[Song.SONG + r * 4 + ch] == Song.NONE) {
                     wrapped = true
                     r--
                     while (r >= 0 && song[Song.SONG + r * 4 + ch] != Song.NONE) r--
                     r++
-                    if (r > 255 || song[Song.SONG + r * 4 + ch] == Song.NONE) return false
+                    if (r >= ChainSong.MANY || song[Song.SONG + r * 4 + ch] == Song.NONE) return false
                 }
                 songRow = r; chainRow = 0; chain = song[Song.SONG + r * 4 + ch]
                 if (loadPhrase()) return true
@@ -377,7 +377,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
 
         private fun transposed(n: Int): Double {
             val follows = song[ia + Song.I_TSP] != 0
-            return (n + if (follows) chainTsp + song.d[Song.TRANSPOSE] else 0).toDouble()
+            return (n + if (follows) chainTsp + song.signed(Song.TRANSPOSE) else 0).toDouble()
         }
 
         fun preview(n: Int, ins: Int) {
@@ -395,7 +395,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
         }
 
         private fun trigger(n: Int, ins: Int) {
-            val i = if (ins == Song.NONE) 0 else ins and 63
+            val i = if (ins == Song.NONE) 0 else ins
             // An instrument made for another channel stays silent, as the channel can't make its sound.
             if (!Song.plays(ch, song.instrType(i))) { curInstr = i; shownNote = n; silence(); return }
             curInstr = i
@@ -405,7 +405,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             shownNote = n
             on = true
             slidePos = 1.0; bend = 0.0; bendRate = 0.0; chord = 0; chordStep = -1
-            fine = song.d[ia + Song.I_FINE] / 128.0
+            fine = song.signed(ia + Song.I_FINE) / 128.0
             vibSpeed = song[ia + Song.I_VIB] shr 4; vibDepth = song[ia + Song.I_VIB] and 15; vibPhase = 0.0
             sweep = if (type == Song.T_PULSE) song[ia + Song.I_SWEEP] else 0
             sweepCount = 0; shapeShift = 0
@@ -456,17 +456,19 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
 
         private fun remember(c: Int, v: Int) { lastCmd = c; lastVal = v }
 
-        private fun command(c: Int, v: Int, inTable: Boolean) {
+        private fun command(c: Int, value: Int, inTable: Boolean) {
+            // Most values are one or two digits. A table, a groove and a tempo are whole numbers.
+            val v = if (c == TABLE || c == GROOVE_CMD || c == TEMPO) value else value and 0xFF
             val x = v shr 4; val y = v and 15
             if (c != 0 && c != RANDOM) remember(c, v)
             when (c) {
-                TABLE -> if (v < 32) { table = v; tableRow = 0; tableCount = 0; hops.fill(0) }
+                TABLE -> if (v < ChainSong.TABLES) { table = v; tableRow = 0; tableCount = 0; hops.fill(0) }
                     else { table = Song.NONE; tableTsp = 0 }
                 CHORD -> { chord = v; chordStep = -1 }
                 ENV -> startEnvelope(v)
                 FINE -> if (type == Song.T_WAVE) frameShift += v.toByte() else fine = v.toByte() / 128.0
-                GROOVE_CMD -> if (inTable) { tableGroove = v and 31; tableGroovePos = 0 }
-                    else { groove = v and 31; groovePos = 0; ticksLeft = grooveTicks() }
+                GROOVE_CMD -> if (inTable) { tableGroove = v.coerceAtMost(ChainSong.GROOVES - 1); tableGroovePos = 0 }
+                    else { groove = v.coerceAtMost(ChainSong.GROOVES - 1); groovePos = 0; ticksLeft = grooveTicks() }
                 KILL -> if (v == 0) on = false else kill = v
                 SLIDE -> {}
                 MASTER -> { masterL = relative(masterL, x); masterR = relative(masterR, y) }
@@ -475,7 +477,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
                 RETRIG -> { retrig = y; retrigVol = if (x < 8) x else x - 16; retrigCount = y }
                 SWEEP -> if (type == Song.T_NOISE) shapeShift += v.toByte()
                     else { sweep = v; sweepCount = 0 }
-                TEMPO -> bpm = Song.bpmOf(v)
+                TEMPO -> bpm = v.coerceIn(ChainSong.SLOWEST, ChainSong.FASTEST)
                 VIB -> { vibSpeed = x; vibDepth = y }
                 WAVE -> if (type == Song.T_WAVE) {
                     if (x > 0) waveSpeed = x
@@ -483,7 +485,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
                 } else duty = v and 3
                 RANDOM -> if (lastCmd != 0) {
                     val base = lastVal
-                    val r = (((base shr 4) + rnd.nextInt(x + 1)) and 15 shl 4) or ((base + rnd.nextInt(y + 1)) and 15)
+                    val r = if (base > 255) base + rnd.nextInt(x + 1) * 16 + rnd.nextInt(y + 1) else (((base shr 4) + rnd.nextInt(x + 1)) and 15 shl 4) or ((base + rnd.nextInt(y + 1)) and 15)
                     command(lastCmd, r, inTable)
                     lastVal = base
                 }
@@ -553,7 +555,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             }
             val v = song[a]
             if (v != 0) startEnvelope(v)
-            tableTsp = song.d[a + 1].toInt()
+            tableTsp = song.signed(a + 1)
             val playingTable = table
             val row = tableRow
             val speed = song[ia + Song.I_TBLSPD]
@@ -748,7 +750,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
 
         /** Renders the song once through and calls [write] with blocks of stereo samples. */
         fun export(song: Song, rate: Int, fromRow: Int = 0, write: (ShortArray, Int) -> Unit): Int {
-            val copy = Song().also { System.arraycopy(song.d, 0, it.d, 0, Song.SIZE) }
+            val copy = Song().also { it.back(song.moment()) }
             val e = Engine(copy, rate, 1)
             e.stopAtEnd = true
             e.playSong(fromRow)
@@ -758,7 +760,7 @@ class Engine(val song: Song, private val rate: Int, seed: Long = System.nanoTime
             do {
                 e.render(buf, block)
                 write(buf, block); total += block
-            } while (e.mode != Mode.STOP && total < rate * 60 * 12)
+            } while (e.mode != Mode.STOP && total < rate * 60 * 180)
             e.stop()
             for (i in 0 until rate / 2 / block) { e.render(buf, block); write(buf, block); total += block }
             return total

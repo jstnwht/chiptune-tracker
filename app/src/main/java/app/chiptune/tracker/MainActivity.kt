@@ -51,7 +51,6 @@ class MainActivity : Activity(), Host {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        upgradeSongs()
         audio = AudioOut(this)
         audio.mono = prefs.getBoolean("mono", false)
         val song = Song(); val nes = NesSong(); val gen = GenSong()
@@ -102,12 +101,6 @@ class MainActivity : Activity(), Host {
     private fun keep() {
         try { replace(File(filesDir, now.kept), tracker.songBytes()) } catch (e: Exception) { toast("Couldn't keep your changes: ${e.message}") }
         prefs.edit().putString("file" + now.pref, tracker.currentFile).apply()
-    }
-
-    /** Songs saved before the app knew more than one system get today's file format. */
-    private fun upgradeSongs() {
-        for (f in songDir.listFiles() ?: emptyArray()) if (f.name.endsWith(".chip"))
-            read(f)?.let { Chip.upgrade(it) }?.let { write(f, it) }
     }
 
     private fun changeTo(s: Console) {
@@ -278,7 +271,7 @@ class MainActivity : Activity(), Host {
                     contentResolver.openInputStream(uri)!!.use { s ->
                         // Song files are far smaller than this; do not read a whole video by mistake.
                         val buf = java.io.ByteArrayOutputStream(); val part = ByteArray(8192)
-                        while (buf.size() < 1_000_000) { val n = s.read(part); if (n < 0) break; buf.write(part, 0, n) }
+                        while (buf.size() < 8_000_000) { val n = s.read(part); if (n < 0) break; buf.write(part, 0, n) }
                         buf.toByteArray()
                     }
                 } catch (e: Exception) { null }

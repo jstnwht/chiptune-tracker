@@ -65,7 +65,7 @@ class ChannelTest {
             tap(Btn.A); quick(Btn.A); t.goTo(Screen.CHAIN); tap(Btn.A); quick(Btn.A); t.goTo(Screen.PHRASE)
             val p = s[Song.CHAIN + s[Song.SONG + ch] * 32]; val a = Song.PHRASE + p * 64
             tap(Btn.A); val old = s[a + 1]; val oldType = s.instrType(old); assertTrue(at, Song.plays(ch, oldType))
-            val all = s.d.copyOfRange(Song.INSTR, Song.INSTR + 1024)
+            val all = s.cells(Song.INSTR, Song.INSTR + 1024)
             tap(Btn.RIGHT)
             var row = 0
             when (way) {
@@ -76,10 +76,10 @@ class ChannelTest {
                 4 -> { t.press(Btn.SELECT); t.press(Btn.B); t.release(Btn.B); t.press(Btn.A); t.release(Btn.A); t.release(Btn.SELECT) }
             }
             val new = s[a + row * 4 + 1]
-            assertTrue("$at: $new", new in 0..63); assertNotEquals(at, old, new)
+            assertTrue("$at: $new", new in 0 until ChainSong.INSTRS); assertNotEquals(at, old, new)
             assertTrue(at, Song.plays(ch, s.instrType(new)))
-            assertArrayEquals("$at: the old one is unchanged", all.copyOfRange(old * 16, old * 16 + 16), s.d.copyOfRange(Song.INSTR + old * 16, Song.INSTR + old * 16 + 16))
-            if (way == 2 && ch > 1) assertTrue("$at: only one new", (0..63).count { s.instrType(it) == Song.CHANNEL_TYPE[ch] && s.instrUntouched(it) } == 1)
+            assertArrayEquals("$at: the old one is unchanged", all.copyOfRange(old * 16, old * 16 + 16), s.cells(Song.INSTR + old * 16, Song.INSTR + old * 16 + 16))
+            if (way == 2 && ch > 1) assertTrue("$at: only one new", (0 until ChainSong.INSTRS).count { s.instrType(it) == Song.CHANNEL_TYPE[ch] && s.instrUntouched(it) } == 1)
             s[a] = 40; s[a + 1] = new; e.playPhrase(ch, p, 0)
             val b = ShortArray(9600); e.render(b, 4800); assertTrue("$at is heard", b.maxOf { abs(it.toInt()) } > 500)
             t.goTo(Screen.INSTR)

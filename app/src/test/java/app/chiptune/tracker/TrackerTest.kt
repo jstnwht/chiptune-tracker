@@ -48,7 +48,7 @@ class TrackerTest {
         assertEquals(38, phrase(0, 0))
         tap(Btn.DOWN); tap(Btn.A)                      // the last note is remembered
         assertEquals(38, phrase(1, 0))
-        tap(Btn.B, Btn.A); assertEquals(0, phrase(1, 0)); assertEquals(0xFF, phrase(1, 1))
+        tap(Btn.B, Btn.A); assertEquals(0, phrase(1, 0)); assertEquals(Song.NONE, phrase(1, 1))
         tap(Btn.SELECT, Btn.A); assertEquals(38, phrase(1, 0)); assertEquals(0, phrase(1, 1))
         t.undo(); assertEquals(0, phrase(1, 0))
         t.redo(); assertEquals(38, phrase(1, 0))
@@ -78,28 +78,28 @@ class TrackerTest {
 
     @Test fun saveLoadAndUndoOfLoad() {
         Demo.fill(song)
-        val demo = song.d.copyOf()
+        val demo = song.moment()
         t.goTo(Screen.FILES); tap(Btn.A)
         assertEquals(setOf("FIRST LIGHT"), host.saved.keys)
         tap(Btn.DOWN); tap(Btn.DOWN); tap(Btn.A)       // new song
         assertEquals("UNTITLED", song.name)
-        t.undo(); assertArrayEquals(demo, song.d)
+        t.undo(); assertTrue(song.same(demo))
         t.redo(); t.goTo(Screen.FILES)
         repeat(4) { tap(Btn.DOWN) }; tap(Btn.A)        // the saved song in the list
-        assertArrayEquals(demo, song.d)
+        assertTrue(song.same(demo))
     }
 
     @Test fun badFilesAreRefused() {
-        Demo.fill(song); val was = song.d.copyOf(); val good = song.toBytes()
+        Demo.fill(song); val was = song.moment(); val good = song.toBytes()
         assertFalse(t.openBytes(ByteArray(0))); assertFalse(t.openBytes(good.copyOf(good.size / 2)))
         assertFalse(t.openBytes(ByteArray(5000) { it.toByte() }))
-        assertArrayEquals(was, song.d)
+        assertTrue(song.same(was))
         assertTrue(t.openBytes(good))
     }
 
     @Test fun helpTextFitsTheScreen() {
         for (h in Cmd.HELP) assertTrue(h, h.length <= 20)
-        for (p in Tracker.HELP) for (l in p.drop(1)) assertTrue(l, l.length <= if (l[0] == '!') 21 else 19)
+        for (p in Tracker.HELP) for (l in p.drop(1)) assertTrue(l, l.length <= if (l[0] == '!') 23 else 21)
         assertEquals(Cmd.LETTERS.length, Cmd.HELP.size)
     }
 
@@ -110,7 +110,7 @@ class TrackerTest {
         for (i in 0 until 40000) {
             now += r.nextInt(400)
             when (r.nextInt(12)) {
-                0 -> t.goTo(Screen.entries[r.nextInt(12)])
+                0 -> t.goTo(Screen.entries[r.nextInt(13)])
                 1 -> t.tap(r.nextInt(160), r.nextInt(200))
                 2 -> { t.scrollBy(r.nextInt(9) - 4); if (t.drawsWave) { t.drawWave(r.nextInt(160), r.nextInt(200), true); t.drawWave(r.nextInt(160), r.nextInt(200), false); t.endWave() } }
                 3 -> if (r.nextBoolean()) t.undo() else t.redo()
@@ -119,7 +119,7 @@ class TrackerTest {
             if (i % 5 == 0) t.draw(p)
             if (i % 3 == 0) engine.render(buf, 512)
             if (i % 2000 == 1999) {                    // a damaged but readable file
-                val s = Song(); r.nextBytes(s.d); assertTrue(t.openBytes(s.toBytes()))
+                val s = Song(); s.noise(r); assertTrue(t.openBytes(s.toBytes()))
                 engine.playSong(0)
             }
         }

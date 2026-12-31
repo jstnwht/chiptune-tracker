@@ -6,11 +6,11 @@ import java.util.Random
 
 class PresetTest {
     private fun hear(s: Song, ch: Int, i: Int): ShortArray {
-        val own = s.d.copyOf(); s[Song.TEMPO] = 120; s[Song.MASTER] = 7; s[Song.TRANSPOSE] = 0
-        s[Song.PHRASE + 254 * 64] = 30; s[Song.PHRASE + 254 * 64 + 1] = i
-        val e = Engine(s, 48000, 1); e.playPhrase(ch, 254, 0)
+        val own = s.moment(); s[Song.TEMPO] = 120; s[Song.MASTER] = 7; s[Song.TRANSPOSE] = 0
+        s[Song.PHRASE + 9000 * 64] = 30; s[Song.PHRASE + 9000 * 64 + 1] = i
+        val e = Engine(s, 48000, 1); e.playPhrase(ch, 9000, 0)
         val b = ShortArray(48000); e.render(b, 24000)
-        System.arraycopy(own, 0, s.d, 0, own.size)
+        s.back(own)
         return b
     }
 
@@ -44,19 +44,18 @@ class PresetTest {
         assertTrue("$n sounds", n > 30)
     }
 
-    @Test fun fullSongsAndDamagedPresets() {
-        val good = Preset.ofInstr(rich(), 9); val s = Song(); val other = rich(); var n = 0
-        while (true) {
+    @Test fun manySoundsAndDamagedPresets() {
+        val good = Preset.ofInstr(rich(), 9); val s = Song(); val other = rich()
+        for (n in 0 until 60) {
             // Each one is a little different, so that nothing can be shared.
             other[Song.WAVE + 7 * 512] = n and 15; other[Song.WAVE + 7 * 512 + 1] = n shr 4
-            try { assertTrue(Preset.loadInstr(s, n + 1, Preset.ofInstr(other, 9))); n++ }
-            catch (e: Preset.NoRoom) { assertTrue(e.message!!.length <= 20); break }
+            assertTrue(Preset.loadInstr(s, n + 1, Preset.ofInstr(other, 9)))
         }
-        assertTrue("$n fit", n in 14..16)
-        val was = s.d.copyOf(); val synth = Preset.ofSynth(rich(), 7)
+        assertEquals(60, (1..60).map { s[Song.INSTR + it * 16 + Song.I_SHAPE] }.toSet().size)
+        val was = s.moment(); val synth = Preset.ofSynth(rich(), 7)
         assertFalse(Preset.loadInstr(s, 1, good.copyOf(good.size / 2))); assertFalse(Preset.loadInstr(s, 1, ByteArray(30)))
         assertFalse(Preset.loadInstr(s, 1, synth)); assertFalse(Preset.loadSynth(s, 1, good)); assertFalse(Preset.loadSynth(s, 1, synth.copyOf(40)))
-        assertArrayEquals(was, s.d)
+        assertTrue(s.same(was))
         val r = Random(5)
         for (k in 0 until 3000) {
             val c = (if (k % 2 == 0) good else synth).copyOf(); c[8 + r.nextInt(c.size - 8)] = r.nextInt().toByte()
@@ -76,14 +75,14 @@ class PresetTest {
 
     @Test fun synthPresets() {
         t.goTo(Screen.SYNTH); s[Song.SYNTH + Song.SY_RES] = 9; Synth.generate(s, 0); s[Song.WAVE + 40] = 3   // one drawn spot
-        val synth = s.d.copyOfRange(Song.SYNTH, Song.SYNTH + 16); val waves = s.d.copyOfRange(Song.WAVE, Song.WAVE + 512)
+        val synth = s.cells(Song.SYNTH, Song.SYNTH + 16); val waves = s.cells(Song.WAVE, Song.WAVE + 512)
         touch(17, 15); touch(17, 15); assertEquals(setOf("synth TYPED"), host.presets.keys)
-        newSong(); t.goTo(Screen.SYNTH); val before = s.d.copyOf()
+        newSong(); t.goTo(Screen.SYNTH); val before = s.moment()
         touch(17, 16); touch(17, 16); assertEquals(Screen.PRESETS, t.screen); t.draw(Pixels())
         t.press(Btn.A); val b = ShortArray(9600); e.render(b, 4800); assertTrue("heard while A is held", b.any { it > 500 }); t.release(Btn.A)
         assertEquals(Screen.SYNTH, t.screen)
-        assertArrayEquals(synth, s.d.copyOfRange(Song.SYNTH, Song.SYNTH + 16)); assertArrayEquals(waves, s.d.copyOfRange(Song.WAVE, Song.WAVE + 512))
-        t.undo(); assertArrayEquals(before, s.d)
+        assertArrayEquals(synth, s.cells(Song.SYNTH, Song.SYNTH + 16)); assertArrayEquals(waves, s.cells(Song.WAVE, Song.WAVE + 512))
+        t.undo(); assertTrue(s.same(before))
     }
 
     @Test fun instrumentPresetsShowWhatFitsTheChannel() {
@@ -96,12 +95,12 @@ class PresetTest {
             assertEquals(when (type) { 0 -> listOf("N0"); 3 -> listOf("N3"); else -> listOf("N1", "N2") }, shown.filter { it.length == 2 })
         }
         // Loading sets the instrument on the screen, and changing it leaves the preset as it was.
-        s.resetInstr(0, 1); s[Song.INSTR + 16] = 1; val used = s.d.copyOf(); val kept = host.presets["instr N1"]!!.copyOf()
+        s.resetInstr(0, 1); s[Song.INSTR + 16] = 1; val used = s.moment(); val kept = host.presets["instr N1"]!!.copyOf()
         t.goTo(Screen.SONG); t.goTo(Screen.INSTR); tap(Btn.UP); tap(Btn.UP); repeat(2) { tap(Btn.RIGHT) }; tap(Btn.A)
         assertEquals(Screen.PRESETS, t.screen); tap(Btn.DOWN); tap(Btn.A)
         assertEquals(Screen.INSTR, t.screen); assertEquals("N1", s.instrName(0)); assertEquals(9, s[Song.INSTR + Song.I_FINE])
         s[Song.INSTR + Song.I_FINE] = 44; assertArrayEquals(kept, host.presets["instr N1"]); s[Song.INSTR + Song.I_FINE] = 9
-        t.undo(); assertArrayEquals(used, s.d)
+        t.undo(); assertTrue(s.same(used))
         // B+A deletes the user's own.
         t.goTo(Screen.INSTR); touch(17, 16); if (t.screen != Screen.PRESETS) touch(17, 16)
         assertEquals(Screen.PRESETS, t.screen); tap(Btn.B, Btn.A); assertFalse("instr BROKEN" in host.presets); assertEquals(4, host.presets.size)

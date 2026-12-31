@@ -10,7 +10,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     /** Laid out like the Game Boy style tracker's screens: two rows of five. */
     enum class Page(val tab: String) {
         PROJECT("PROJ"), FILES("FILE"), MIXER("MIXR"), SOUNDS("SNDS"), HELP("HELP"),
-        SONG("SONG"), FRAME("FRAM"), PATTERN("PATT"), INSTR("INST"), DRAW("DRAW")
+        SONG("SONG"), FRAME("FRAM"), PATTERN("PATT"), INSTR("INST"), DRAW("DRAW"),
+        LIST("")
     }
 
     /** One spot on a screen that isn't a grid. [edit] gets the steps to the right and up. */
@@ -23,14 +24,14 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     override val picW get() = Pixels.W
     override val picH get() = Pixels.H
     override val colors get() = Tracker.THEMES[theme]
-    override val tabs = Page.entries.map { it.tab }
+    override val tabs = Page.entries.take(10).map { it.tab }
     override val tab get() = page.ordinal
     override var theme = 0
     override var currentFile = ""
     override val songName get() = song.name
     override fun songBytes() = song.toBytes()
     override fun wavMaker(): (java.io.File) -> Unit {
-        val copy = NesSong().also { System.arraycopy(song.d, 0, it.d, 0, NesSong.SIZE) }
+        val copy = NesSong().also { it.back(song.moment()) }
         return { f -> Wav.write(f, 48000) { NesEngine.export(copy, 48000, it) } }
     }
 
@@ -67,9 +68,9 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private var markRow = -1; private var markCol = 0; private var markStage = 0
     private var clip: List<List<Pair<Int, Int>>> = emptyList() // for each row, what kind of column and its value
 
-    private var before: ByteArray? = null
-    private val undo = ArrayDeque<ByteArray>()
-    private val redo = ArrayDeque<ByteArray>()
+    private var before: Cells.Moment? = null
+    private val undo = ArrayDeque<Cells.Moment>()
+    private val redo = ArrayDeque<Cells.Moment>()
     private var message = ""; private var messageTime = 0L
     private var files: List<String> = emptyList()
     private var mine: List<String> = emptyList()
@@ -80,7 +81,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     // ================================ buttons ============================================
 
     override fun press(b: Btn, repeat: Boolean) {
-        if (held.isEmpty()) before = song.d.copyOf()
+        if (held.isEmpty()) before = song.moment()
         held.add(b)
         val sel = Btn.SELECT in held; val a = Btn.A in held; val bb = Btn.B in held
         when (b) {
@@ -88,6 +89,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 val dx = if (b == Btn.LEFT) -1 else if (b == Btn.RIGHT) 1 else 0
                 val dy = if (b == Btn.UP) -1 else if (b == Btn.DOWN) 1 else 0
                 when {
+                    sel && page == Page.LIST -> if (!repeat) back()
+                    page == Page.LIST -> if (bb) list.jump(dx, dy) else if (!a) list.move(dx, dy)
                     sel -> if (!repeat) {
                         val x = page.ordinal % 5 + dx; val y = page.ordinal / 5 + dy
                         if (x in 0..4 && y in 0..1) goTo(Page.entries[y * 5 + x])
@@ -99,11 +102,13 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 }
             }
             Btn.A -> if (!repeat) when {
+                page == Page.LIST -> if (bb) clearSpare() else if (!sel) openPart()
                 sel -> paste()
                 bb -> cut()
                 else -> { markRow = -1; activate() }
             }
             Btn.B -> if (!repeat) when {
+                page == Page.LIST -> if (a) clearSpare() else if (!sel) takeNumber()
                 sel -> mark()
                 a -> cut()
                 markRow >= 0 -> { copy(); say("COPIED") }
@@ -127,23 +132,25 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun commit() {
         val was = before ?: return
         before = null
-        if (was.contentEquals(song.d)) return
+        if (song.same(was)) return
         undo.addLast(was)
         if (undo.size > 40) undo.removeFirst()
         redo.clear()
+        warn()
     }
 
-    private fun change(f: () -> Unit) { if (before != null) f() else { before = song.d.copyOf(); f(); commit() } }
+    private fun change(f: () -> Unit) { if (before != null) f() else { before = song.moment(); f(); commit() } }
 
     override fun undo() = swap(undo, redo, "UNDO")
     override fun redo() = swap(redo, undo, "REDO")
 
-    private fun swap(from: ArrayDeque<ByteArray>, to: ArrayDeque<ByteArray>, what: String) {
+    private fun swap(from: ArrayDeque<Cells.Moment>, to: ArrayDeque<Cells.Moment>, what: String) {
         releaseAll()
         val b = from.removeLastOrNull() ?: return say("NOTHING TO $what")
-        to.addLast(song.d.copyOf())
-        System.arraycopy(b, 0, song.d, 0, NesSong.SIZE)
+        to.addLast(song.moment())
+        song.back(b)
         stayInside()
+        if (page == Page.LIST) list.open(list.ch)
         say(what)
     }
 
@@ -158,11 +165,88 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun startStop(wholeSong: Boolean) {
         if (engine.playing) return engine.stop()
         markRow = -1
+        if (page == Page.LIST) return list.here?.let { if (it.row >= 0) { follow = false; engine.playFrame(it.row) } } ?: Unit
         if (!wholeSong && (page == Page.PATTERN || page == Page.INSTR || page == Page.SOUNDS || page == Page.DRAW)) { follow = false; engine.playFrame(frame) }
         else { follow = true; engine.playSong(frame) }
     }
 
     // ================================ screens ============================================
+
+    // ================================ organizing patterns ===============================
+
+    private val list = PhraseList(object : PhraseList.Source {
+        override val channelNames get() = NesSong.CHANNELS.copyOf(song.channels).requireNoNulls()
+        override val title = "PATTERNS"
+        override val rowWord = "FRAME"
+        override fun parts(ch: Int) = song.parts(ch)
+        override fun spare() = (0 until song.channels).flatMap { song.spare(it) }
+        override fun partName(row: Int) = song.partName(row)
+        override fun nameOf(p: Part) = song.patternName(p.ch, p.number).ifEmpty { if (p.row < 0) NesSong.CHANNELS[p.ch] else "" }
+        // The picture has 16 steps for the whole pattern, however long it is.
+        override fun notes(p: Part) = IntArray(16) { i ->
+            (song.rows * i / 16 until maxOf(song.rows * (i + 1) / 16, song.rows * i / 16 + 1)).map { song[song.cell(p.ch, p.number, it)] }.firstOrNull { it in 1..NesSong.NOTES } ?: 0
+        }
+        override fun sounding(p: Part) = engine.playing && pattern(p.ch, engine.frame.coerceIn(0, song.frames - 1)) == p.number
+    })
+
+    /** The buttons at the lower right of SONG and PATT. */
+    private val hasButtons get() = page == Page.SONG || page == Page.PATTERN
+
+    private fun button(i: Int) {
+        if (i == 2) return goTo(Page.LIST)
+        follow = false; quiet()
+        change {
+            val was = pattern()
+            val p = if (i == 0) song.freePattern(ch, was + 1) else song.copyPattern(ch, was)
+            if (p < 0) say("NONE LEFT") else {
+                song[song.order(frame, ch)] = p
+                say(if (i == 0) "NEW PATTERN ${Values.number(p)}" else "${Values.number(p)} IS A COPY OF ${Values.number(was)}")
+            }
+        }
+    }
+
+    /** Opens what the list's cursor is on, where the song plays it. */
+    private fun openPart() {
+        val q = list.here ?: return
+        if (q.row < 0) return say("PASTE IT IN A FRAME").also { takeNumber() }
+        follow = false
+        ch = q.ch; frame = q.row; row = 0
+        goTo(Page.PATTERN)
+    }
+
+    private fun takeNumber() {
+        val q = list.here ?: return
+        taken = q.number; takenFrom = q.ch
+        say("${Values.number(q.number)}: PASTE ON SONG")
+    }
+    private var taken = -1; private var takenFrom = 0
+
+    private fun clearSpare() {
+        val q = list.here ?: return
+        if (!list.onSpare) return say("IN USE, IT STAYS")
+        for (r in 0 until NesSong.MAX_ROWS) for (k in 0 until COLS) song[song.cell(q.ch, q.number, r) + k] = emptyValue(k)
+        song.setPatternName(q.ch, q.number, "")
+        list.open(list.ch); say("${Values.number(q.number)} IS EMPTY NOW")
+    }
+
+    private fun sortNumbers() { engine.stop(); change { song.sortNumbers() }; say("NUMBERS ARE IN ORDER") }
+
+    private fun nameIt() {
+        val c = ch; val f = frame; val p = pattern()
+        if (page == Page.PATTERN) host.askText("Name of pattern ${Values.number(p)}", song.patternName(c, p), 8) { n -> change { song.setPatternName(c, p, n.trim()) } }
+        else host.askText("Name of the part from frame ${Values.number(f)}", song.frameName(f), 8) { n -> change { song.setFrameName(f, n.trim()) } }
+    }
+
+    private val uses get() = song.uses(ch, pattern())
+
+    // Said once each time one is opened, as a change to something that plays in many places is easily made by mistake.
+    private var warned = -1
+    private fun warn() {
+        val key = pattern() * 8 + ch
+        if (page != Page.PATTERN || warned == key || message.isNotEmpty() && clock() - messageTime in 0..1500) return
+        warned = key
+        if (uses > 1) say("CHANGED IN $uses FRAMES")
+    }
 
     private val visited = ArrayList<Page>()
 
@@ -181,7 +265,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         visited += page
         if (visited.size > 20) visited.removeAt(0)
         if (page == Page.PATTERN && (p == Page.INSTR || p == Page.DRAW || p == Page.SOUNDS) && ch != NesSong.DMC) instr = instrHere()
-        page = p
+        page = p; warned = -1
+        if (p == Page.LIST) list.open(ch, pattern(), frame)
         if (p == Page.FILES) files = host.listSongs()
         if (p == Page.SOUNDS) mine = host.listPresets(KIND)
         if (p == Page.FILES || p == Page.SOUNDS) curRow[p.ordinal] = 0
@@ -207,7 +292,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             fun num(r: Int, label: String, a: Int, x10: Int, range: IntRange, help: String) =
                 listOf(Field(9, r, "${song[a]}", 3, help, label, edit = { x, up -> song[a] = (song[a] + x + up * x10).coerceIn(range); stayInside() }))
             listOf(
-                num(2, "TEMPO", NesSong.TEMPO, 10, 32..255, "150 IS NORMAL"),
+                num(2, "TEMPO", NesSong.TEMPO, 10, 32..999, "150 IS NORMAL"),
                 num(3, "SPEED", NesSong.SPEED, 1, 1..31, "TICKS PER ROW"),
                 num(4, "ROWS", NesSong.ROWS, 4, 1..NesSong.MAX_ROWS, "IN EACH PATTERN"),
                 listOf(Field(9, 5, if (song.vrc6) "ON" else "OFF", 3, "3 MORE CHANNELS", "VRC6", edit = { _, _ -> switchVrc6() }, act = { switchVrc6() })),
@@ -217,6 +302,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 act(11, "LICENSES", "A: SHOW") { host.showLicenses() },
                 act(13, "SYSTEM: NES", "A: CHANGE") { host.pickSystem() },
                 act(14, if (host.mono) "AUDIO: MONO" else "AUDIO: STEREO", "A: MONO OR STEREO") { host.mono = !host.mono },
+                act(16, "PATTERN LIST", "A: OPEN") { goTo(Page.LIST) },
+                act(17, "SORT NUMBERS", "A: IN SONG ORDER") { sortNumbers() },
             )
         }
         Page.FILES -> listOf(
@@ -243,10 +330,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 act = { engine.mute[c] = !engine.mute[c] }))
         }
         Page.FRAME -> (0 until song.channels).map { c ->
-            listOf(Field(10, 2 + c, hex(pattern(c)), 2, "A, A: NEW PATTERN", LONG_NAMES[c].take(8), edit = { x, up -> stepPattern(c, x + up * 16) }, act = { newPattern(c) }))
+            listOf(Field(10, 2 + c, Values.number(pattern(c)), 2, "A, A: NEW PATTERN", LONG_NAMES[c].take(8), edit = { x, up -> stepPattern(c, x + up * 10) }, act = { newPattern(c) }))
         } + ORDER_ACTS.mapIndexed { i, (n, h) -> act(11 + i, n, h) { orderAction(i) } }
         Page.INSTR -> listOf(listOf(Field(7, 2, song.instrName(instr).ifEmpty { "------" }.take(8), 8, "A: TYPE A NAME", "NAME", 0,
-            edit = { x, up -> instr = (instr + x + up * 16).mod(NesSong.INSTRUMENTS) },
+            edit = { x, up -> instr = (instr + x + up * 10).coerceIn(0, NesSong.INSTRUMENTS - 1) },
             act = { host.askText("Name of the instrument", song.instrName(instr), 12) { n -> change { song.setInstrName(instr, n.trim()) } } }))) +
             (0 until NesSong.MACROS).map { m -> List(3) { k -> setting(m, k, 6 + k * 3, 5 + m, if (k == 0) arrayOf("VOL", "ARP", "PITCH", "DUTY")[m] else "", 0) } } +
             listOf(listOf(arpMode(7, 10, "ARP IS")), act(12, "SEE OR DRAW>", "A: OPEN") { goTo(Page.DRAW) },
@@ -285,8 +372,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun newPattern(c: Int) {
         val a = song.order(frame, c)
         if (insertAt == a && clock() - insertTime < 450) {
-            val p = song.freePattern(c)
-            if (p < 0) say("NONE LEFT") else { song[a] = p; say("NEW ${hex(p)}") }
+            val p = song.freePattern(c, song[a] + 1)
+            if (p < 0) say("NONE LEFT") else { song[a] = p; say("NEW ${Values.number(p)}") }
             insertAt = -1
         } else { insertAt = a; insertTime = clock() }
     }
@@ -309,7 +396,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     override fun openBytes(b: ByteArray): Boolean {
         val s = NesSong()
         if (!s.fromBytes(b)) return false
-        replaceSong { System.arraycopy(s.d, 0, song.d, 0, NesSong.SIZE) }
+        replaceSong { song.back(s.moment()) }
         currentFile = song.name
         return true
     }
@@ -330,8 +417,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun sounds() = mine + NesSounds.ALL.map { it.name }.filter { it !in mine }
 
     private fun saveSound() {
-        val a = NesSong.INSTR + instr * NesSong.INSTR_SIZE
-        val b = song.d.copyOfRange(a, a + NesSong.INSTR_SIZE)
+        val b = song.instrBytes(instr)
         host.askText("Save instrument as", song.instrName(instr), 12) { n ->
             val name = n.trim().uppercase()
             if (name.isNotEmpty()) {
@@ -342,12 +428,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     }
 
     private fun loadSound(n: String) {
-        val a = NesSong.INSTR + instr * NesSong.INSTR_SIZE
         if (n in mine) {
             val b = host.loadPreset(KIND, n)
             if (b == null || b.size != NesSong.INSTR_SIZE) return say("CAN'T READ IT")
-            System.arraycopy(b, 0, song.d, a, b.size)
-            for (m in 0 until NesSong.MACROS) NesSong.sanitizeMacro(song.d, song.macro(instr, m), m)
+            song.putInstr(instr, b)
             song.setInstrName(instr, n)
         } else NesSounds.load(song, instr, n)
         goTo(Page.INSTR)
@@ -400,7 +484,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     private fun scroll() {
         songTop = songTop.coerceIn((frame - 15).coerceAtLeast(0), frame)
-        if (page == Page.SONG || page == Page.PATTERN || page == Page.HELP) return
+        if (page == Page.SONG || page == Page.PATTERN || page == Page.HELP || page == Page.LIST) return
         val i = page.ordinal
         // The list has to be where it was to know how long it is.
         val f = fields()
@@ -420,7 +504,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 if (page == Page.FRAME && dx != 0) curRow[page.ordinal] = ch
             }
             Page.SONG -> { follow = false; frame = (frame + dy * 16).coerceIn(0, song.frames - 1); row = 0; move(dx, 0) }
-            Page.INSTR, Page.DRAW -> instr = (instr + dx - dy * 16).mod(NesSong.INSTRUMENTS)
+            Page.INSTR, Page.DRAW -> instr = (instr + dx - dy * 10).coerceIn(0, NesSong.INSTRUMENTS - 1)
             else -> move(dx, dy)
         }
     }
@@ -491,21 +575,21 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                         val n = v + dx + up * if (ch == NesSong.NOI || ch == NesSong.DMC) 4 else 12
                         if (n in 1..(if (ch == NesSong.NOI || ch == NesSong.DMC) 16 else NesSong.NOTES)) n else v
                     }
-                    1 -> (v + dx + up * 16).coerceIn(0, NesSong.INSTRUMENTS - 1)
+                    1 -> (v + dx + up * 10).coerceIn(0, NesSong.INSTRUMENTS - 1)
                     2 -> (v + dx + up * 4).coerceIn(0, 15)
                     3, 5 -> (v + dx + up).let { if (it < 1) Fx.LETTERS.length - 1 else if (it >= Fx.LETTERS.length) 1 else it }.also { song[a + col + 1] = lastValue[it] }
-                    else -> (v + dx + up * 16) and 255
+                    else -> Values.step(Fx.LETTERS[song[a + col - 1]], v, dx, up, true)
                 }
                 remember(a)
                 if (col < 2) hearCell()
             }
-            Page.SONG -> stepPattern(ch, dx + up * 16)
+            Page.SONG -> stepPattern(ch, dx + up * 10)
             Page.HELP -> {}
             else -> {
                 if (page == Page.DRAW && curRow[page.ordinal] == 0) {
                     val a = song.macro(instr, macro)
                     if (stepAt >= song[a]) setLength(macro, stepAt + 1)
-                    else (a + NesSong.M_VAL + stepAt).let { song[it] = (song.d[it] + dx + up).coerceIn(NesSong.range(macro)) }
+                    else (a + NesSong.M_VAL + stepAt).let { song[it] = (song.signed(it) + dx + up).coerceIn(NesSong.range(macro)) and 255 }
                 } else fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.edit?.invoke(dx, up)
                 if (page == Page.DRAW || page == Page.INSTR) hear(ch, instr)
             }
@@ -515,7 +599,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun setLength(m: Int, n: Int) {
         val a = song.macro(instr, m); val was = song[a]; val len = n.coerceIn(0, NesSong.STEPS)
         // New steps start out like the last one, or as something that can be heard.
-        val v = if (was > 0) song.d[a + NesSong.M_VAL + was - 1].toInt() else if (m == NesSong.VOLUME) 15 else 0
+        val v = if (was > 0) song[a + NesSong.M_VAL + was - 1] else if (m == NesSong.VOLUME) 15 else 0
         for (k in was until len) song[a + NesSong.M_VAL + k] = v
         song[a] = len
         for (k in intArrayOf(NesSong.M_LOOP, NesSong.M_REL)) if (song[a + k] != NONE && song[a + k] >= len) song[a + k] = NONE
@@ -529,20 +613,25 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             val fresh = IntArray(8)
             for (c in 0..7) {
                 val now = song[song.order(frame, c)]
-                fresh[c] = if (i == 1) now else song.freePattern(c)
+                fresh[c] = if (i == 1) now else song.freePattern(c, now + 1)
                 // A hidden channel must not get in the way. It plays the same again, or an empty pattern.
                 if (fresh[c] < 0 && c >= song.channels) fresh[c] = if (i == 2) now else (0 until NesSong.PATTERNS).firstOrNull { song.patternEmpty(c, it) } ?: -1
                 if (fresh[c] < 0) return say("NONE LEFT")
-                if (i == 2 && fresh[c] != now) for (k in 0 until NesSong.MAX_ROWS * NesSong.CELL) song.d[song.cell(c, fresh[c], 0) + k] = song.d[song.cell(c, now, 0) + k]
+                if (i == 2 && fresh[c] != now) { song.copy(song.cell(c, now, 0), song.cell(c, fresh[c], 0), NesSong.MAX_ROWS * NesSong.CELL); song.setPatternName(c, fresh[c], song.patternName(c, now)) }
             }
-            System.arraycopy(song.d, song.order(at, 0), song.d, song.order(at + 1, 0), (NesSong.MAX_FRAMES - at - 1) * 8)
+            song.copy(song.order(at, 0), song.order(at + 1, 0), (f - at) * 8)
+            // The names of parts move along with their frames.
+            song.copy(NesSong.FRAME_NAME + at * 8, NesSong.FRAME_NAME + (at + 1) * 8, (f - at) * 8); song.setFrameName(at, "")
             for (c in 0..7) song[song.order(at, c)] = fresh[c]
             song[NesSong.FRAMES] = f + 1
             frame = at; row = 0
-            say(arrayOf("NEW", "REPEATED AS", "COPIED TO")[i] + " FRAME ${hex(at)}")
+            say(arrayOf("NEW", "REPEATED AS", "COPIED TO")[i] + " FRAME ${Values.number(at)}")
         } else {
             if (f == 1) return say("ONE HAS TO STAY")
-            System.arraycopy(song.d, song.order(frame + 1, 0), song.d, song.order(frame, 0), (NesSong.MAX_FRAMES - frame - 1) * 8)
+            song.copy(song.order(frame + 1, 0), song.order(frame, 0), (f - frame) * 8)
+            val name = song.frameName(frame)
+            song.copy(NesSong.FRAME_NAME + (frame + 1) * 8, NesSong.FRAME_NAME + frame * 8, (f - frame) * 8)
+            if (name.isNotEmpty() && song.frameName(frame).isEmpty()) song.setFrameName(frame, name)
             song[NesSong.FRAMES] = f - 1
             say("FRAME REMOVED")
         }
@@ -619,6 +708,12 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     }
 
     private fun paste() {
+        if (page == Page.SONG && taken >= 0) {
+            // A number from the list. Each channel has its own patterns.
+            if (takenFrom != ch) return say("IT IS FOR ${NesSong.CHANNELS[takenFrom]}")
+            song[song.order(frame, ch)] = taken
+            return say("PASTED")
+        }
         if (page != Page.PATTERN) return
         if (clip.isEmpty()) return say("NOTHING COPIED")
         follow = false
@@ -649,9 +744,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     /** Patterns are shown sixteen rows at a time, and four letters further when the second command is in use. */
     private val patternTop get() = row / 16 * 16
     private val colX get() = if (col < 5) COL_X else COL_X2
+    private val colW get() = if (col < 5) COL_W else COL_W2
 
     override fun channelAt(x: Int, y: Int) =
-        if (page != Page.HELP && page != Page.DRAW && x >= 15 * 8 && y in 30 until 130) sideFirst() + (y - 30) / 20 else -1
+        if (page != Page.HELP && page != Page.LIST && page != Page.DRAW && x >= 15 * 8 && y in 30 until 130) sideFirst() + (y - 30) / 20 else -1
 
     override val canScroll get() = page != Page.DRAW && page != Page.HELP
     override val canScrollSide get() = page == Page.SONG || page == Page.PATTERN
@@ -659,6 +755,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     override fun scrollBy(rows: Int) {
         when (page) {
+            Page.LIST -> list.scroll(rows)
             Page.PATTERN -> { follow = false; markRow = -1; row = (row + rows).coerceIn(0, song.rows - 1) }
             Page.SONG -> { follow = false; frame = (frame + rows).coerceIn(0, song.frames - 1); row = 0; scroll() }
             Page.FILES, Page.SOUNDS -> { curRow[page.ordinal] = (curRow[page.ordinal] + rows).coerceIn(0, (fields().size - 1).coerceAtLeast(0)); scroll() }
@@ -676,6 +773,9 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     override fun tap(x: Int, y: Int) {
         fun a() { press(Btn.A); release(Btn.A) }
         channelAt(x, y).let { if (it >= 0) { engine.mute[it] = !engine.mute[it]; return } }
+        if (page == Page.LIST) { if (list.tap(x, y)) a(); return }
+        if (hasButtons && x >= 126 && y in 150 until 180) return button((y - 150) / 10)
+        if (hasButtons && y < 10 && x < 140) return nameIt()
         val r = y / Pixels.CH
         when (page) {
             Page.PATTERN -> {
@@ -683,12 +783,13 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 val at = patternTop + r - 2
                 if (r !in 2..17 || at >= song.rows) return
                 follow = false
-                val k = (0 until COLS).filter { colX[it] >= 0 }.minBy { Math.abs(colX[it] + COL_W[it] * 4 - x) }
+                val k = (0 until COLS).filter { colX[it] >= 0 }.minBy { Math.abs(colX[it] + colW[it] / 2 - x) }
                 if (at == row && k == col && markRow < 0) a() else { row = at; col = k; insertAt = -1 }
             }
             Page.SONG -> {
                 val f = songTop + r - 2
                 if (r !in 2..17 || f >= song.frames) return
+                if (x < 18) { follow = false; if (f != frame) row = 0; frame = f; return nameIt() }
                 val c = songLeft() + ((x - 20) / 24).coerceIn(0, 3)
                 if (f == frame && c == ch) a() else { follow = false; if (f != frame) row = 0; frame = f; ch = c }
             }
@@ -707,7 +808,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     /** Draws a sequence with a finger. Drawing past the end makes it longer. */
     override fun drawWave(x: Int, y: Int, start: Boolean) {
-        if (start) { before = song.d.copyOf(); drawX = -1 }
+        if (start) { before = song.moment(); drawX = -1 }
         val i = ((x - WX) / 4).coerceIn(0, NesSong.STEPS - 1)
         val r = NesSong.range(macro); val n = r.last - r.first + 1
         val v = (r.last - ((y - WY) * n).floorDiv(96)).coerceIn(r)
@@ -716,7 +817,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         if (i >= song[a]) setLength(macro, i + 1)
         val steps = Math.abs(i - from)
         for (k in 0..steps) song[a + NesSong.M_VAL + from + (if (i > from) k else -k)] =
-            if (steps == 0) v else Math.round(drawV + (v - drawV) * k / steps.toFloat())
+            (if (steps == 0) v else Math.round(drawV + (v - drawV) * k / steps.toFloat())) and 255
         drawX = i; drawV = v; curRow[page.ordinal] = 0; curCol[page.ordinal] = i; stepAt = i
         if (start) hear(ch, instr)
     }
@@ -733,9 +834,16 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         }
         p.rect(0, 0, picW, picH, t.bg)
         if (page == Page.HELP) return drawHelp(p, t)
+        if (page == Page.LIST) {
+            list.draw(p, t)
+            p.text(0, 18, if (list.onSpare) "B: TAKE  B+A: EMPTY IT" else "A:OPEN START:HEAR IT", t.dim)
+            if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(22), t.accent)
+            else p.text(0, 19, "B: TAKE ITS NUMBER", t.dim)
+            return
+        }
         p.text(0, 0, when (page) {
-            Page.SONG -> "SONG"; Page.FRAME -> "FRAME ${hex(frame)}"; Page.PATTERN -> "${NesSong.CHANNELS[ch]} PATTERN ${hex(pattern())}"
-            Page.INSTR -> "INSTR ${hex(instr)}"; Page.DRAW -> "INSTR ${hex(instr)} ${MACRO_NAMES[macro]}"
+            Page.SONG -> "SONG"; Page.FRAME -> "FRAME ${Values.number(frame)}"; Page.PATTERN -> "${NesSong.CHANNELS[ch]} PATT ${Values.number(pattern())}"
+            Page.INSTR -> "INSTR ${Values.number(instr)}"; Page.DRAW -> "INSTR ${Values.number(instr)} ${MACRO_NAMES[macro]}"
             Page.SOUNDS -> "PRESETS"; Page.PROJECT -> "PROJECT"; Page.FILES -> "FILES"; else -> "MIXER"
         }, t.accent)
         when (page) {
@@ -748,7 +856,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                     p.text(16, 14, "PRESET", t.dim)
                     for (m in 0 until NesSong.MACROS) { mini(p, t, 2 + m * 30, 143, m); p.textAt(2 + m * 30, 170, MACRO_NAMES[m].take(3), t.dim) }
                 }
-                if (page == Page.SOUNDS) p.text(0, 1, "FOR INSTR ${hex(instr)}", t.dim)
+                if (page == Page.SOUNDS) p.text(0, 1, "FOR INSTR ${Values.number(instr)}", t.dim)
                 if (page == Page.FRAME) p.text(0, 1, "PATTERNS", t.dim)
                 if (page == Page.FILES) { p.text(0, 1, song.name.take(14), t.dim); p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim) }
                 fields().forEachIndexed { r, cs ->
@@ -762,12 +870,20 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 }
             }
         }
+        if (page == Page.PATTERN) song.patternName(ch, pattern()).let { p.textAt((9 + Values.number(pattern()).length) * 8 + 5, 0, it.ifEmpty { "+NAME" }, if (it.isEmpty()) t.dim else t.fg, 6) }
+        if (hasButtons) {
+            p.textAt(128, 140, "PATT", t.dim)
+            BUTTONS.forEachIndexed { i, b -> p.text(16, 15 + i, b, t.fg) }
+        }
         drawSidebar(p, t)
         val help = help()
         p.text(0, 18, help.take(22), t.dim)
         if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(22), t.accent)
         else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
-        else if (page == Page.PATTERN || page == Page.SONG) p.text(0, 19, "FRAME ${hex(frame)} OF ${hex(song.frames)}", t.dim)
+        else if (hasButtons) {
+            val n = uses; val part = song.partName(frame)
+            p.text(0, 19, (if (page == Page.SONG && part.isEmpty()) "TAP A ROW NO. TO NAME" else "FRAME $frame/${song.frames - 1} $part".trim() + if (n > 1) " ${n}X" else "").take(22), if (n > 1 && page == Page.PATTERN) t.accent else t.dim)
+        }
     }
 
     private fun arrow(p: Pixels, x: Int, y: Int, c: Int) { for (i in 0..3) p.rect(x + i, y + i, 1, 7 - i * 2, c) }
@@ -780,11 +896,13 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         for (i in 0..15) {
             val f = songTop + i; val y = i + 2
             if (f % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            p.text(0, y, hex(f), t.dim)
+            "$f".let { p.textAt(0, y * 10, it, if (f < song.frames && song.frameName(f).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
             for (k in 0..3) {
                 val c = left + k
                 if (f >= song.frames) { p.text(3 + k * 3, y, "--", t.dim); continue }
-                if (f == frame && c == ch) p.text(3 + k * 3, y, hex(pattern(c, f)), t.bg, t.accent) else p.text(3 + k * 3, y, hex(pattern(c, f)), t.fg)
+val n = Values.number(pattern(c, f)); val on = f == frame && c == ch; val step = maxOf(5, Values.spread(n, 18))
+                if (on) p.rect(23 + k * 24, y * 10, n.length * step + 1, 10, t.accent)
+                p.textAt(24 + k * 24, y * 10, n, if (on) t.bg else t.fg, step)
             }
             if (engine.playing && engine.frame == f) arrow(p, 18, y * 10 + 1, t.accent)
         }
@@ -793,27 +911,28 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun fieldText(k: Int, a: Int, c: Int) = song[a + k].let { v ->
         when (k) {
             0 -> NesSong.noteName(c, v)
-            1 -> if (v == NONE) "--" else hex(v)
-            2 -> if (v == NONE) "-" else Tracker.hex1(v)
+            1 -> if (v == NONE) "--" else Values.number(v)
+            2 -> if (v == NONE) "-" else "$v"
             3, 5 -> Fx.LETTERS[v].toString()
-            else -> hex(v)
+            else -> if (song[a + k - 1] == 0) "--" else Values.text(Fx.LETTERS[song[a + k - 1]], v, true)
         }
     }
 
     private fun drawPattern(p: Pixels, t: Tracker.Theme) {
-        for ((x, s) in if (col < 5) listOf(24 to "NOTE", 56 to "IN", 78 to "V", 90 to "CMD") else listOf(24 to "IN", 46 to "V", 58 to "CMD", 90 to "CMD")) p.textAt(x, 10, s, t.dim, if (s == "NOTE") 7 else 8)
+        for ((x, s) in if (col < 5) listOf(22 to "NOTE", 48 to "IN", 66 to "VL", 83 to "CMD") else listOf(23 to "IN", 41 to "VL", 57 to "CMD", 89 to "CMD")) p.textAt(x, 10, s, t.dim, 6)
         val (rs, cs) = area()
         for (i in 0..15) {
             val r = patternTop + i; val y = i + 2
             if (r >= song.rows) break
             if (r % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            p.text(0, y, hex(r), t.dim)
+            "$r".let { p.textAt(0, y * 10, it, t.dim, Values.spread(it, 18)) }
             val a = cell(r)
             for (k in 0 until COLS) {
                 val x = colX[k]; if (x < 0) continue
                 val here = r == row && k == col; val marked = markRow >= 0 && r in rs && ch * COLS + k in cs
-                if (here || marked) p.rect(x - 1, y * 10, COL_W[k] * 8, 10, if (here) t.accent else t.fg)
-                p.textAt(x, y * 10, fieldText(k, a, ch), if (here || marked) t.bg else if (song[a + k] == emptyValue(k)) t.dim else t.fg)
+                val text = fieldText(k, a, ch); val step = maxOf(5, Values.spread(text, colW[k]))
+                if (here || marked) p.rect(x - 1, y * 10, text.length * step + 1, 10, if (here) t.accent else t.fg)
+                p.textAt(x, y * 10, text, if (here || marked) t.bg else if (song[a + k] == emptyValue(k)) t.dim else t.fg, step)
             }
             if (engine.playing && engine.frame == frame && engine.row == r) arrow(p, 18, y * 10 + 1, t.accent)
         }
@@ -830,7 +949,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         val a = song.macro(instr, m); val len = song[a]
         for (i in 0 until 28) {
             val k = i * NesSong.STEPS / 28
-            if (k < len) p.rect(x + i, y + bar(m, song.d[a + NesSong.M_VAL + k].toInt(), 22).first, 1, 2, t.fg)
+            if (k < len) p.rect(x + i, y + bar(m, song.signed(a + NesSong.M_VAL + k), 22).first, 1, 2, t.fg)
         }
     }
 
@@ -842,7 +961,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             val cur = curRow[page.ordinal] == 0 && i == stepAt
             if (cur) p.rect(WX + i * 4, WY, 4, 96, t.dim)
             if (i >= len) continue
-            val (y, h) = bar(macro, song.d[a + NesSong.M_VAL + i].toInt(), 96)
+            val (y, h) = bar(macro, song.signed(a + NesSong.M_VAL + i), 96)
             p.rect(WX + i * 4, WY + y, 4, h, if (cur) t.accent else t.fg)
         }
         for ((k, s) in listOf(NesSong.M_LOOP to "LOOP", NesSong.M_REL to "REL")) {
@@ -851,7 +970,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             p.rect(WX + v * 4, WY + 96, 1, y - WY - 89, t.accent); p.textAt(WX + v * 4 + 1, y - 1, s, t.accent, 6)
         }
         if (len == 0) p.text(4, 7, "DRAW HERE", t.dim)
-        p.text(0, 16, if (stepAt < len) "STEP ${two(stepAt)} IS ${song.d[a + NesSong.M_VAL + stepAt]}" else "", t.dim)
+        p.text(0, 16, if (stepAt < len) "STEP ${two(stepAt)} IS ${song.signed(a + NesSong.M_VAL + stepAt)}" else "", t.dim)
     }
 
     private fun drawSidebar(p: Pixels, t: Tracker.Theme) {
@@ -887,7 +1006,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     private fun drawHelp(p: Pixels, t: Tracker.Theme) {
         val h = HELP[helpPage]
         p.text(0, 0, h[0], t.accent)
-        p.text(19, 0, "${helpPage + 1}/${HELP.size}", t.dim)
+        "${helpPage + 1}/${HELP.size}".let { p.textAt(Pixels.W - it.length * 8 - 2, 0, it, t.dim) }
         for (i in 1 until h.size) {
             val s = h[i]
             if (s.startsWith("!")) p.text(0, i + 1, s.substring(1), t.fg) else p.text(1, i + 1, s, t.dim)
@@ -897,15 +1016,17 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     companion object {
         const val KIND = "nes"
+        private val BUTTONS = arrayOf("NEW>", "COPY>", "LIST>")
         private const val ACTIONS = 7 // rows of commands above the list of saved songs
         private const val COLS = 7
         // Where the columns of a pattern are, in pixels, and where after scrolling to the second command
-        private val COL_X = intArrayOf(24, 56, 78, 90, 98, -1, -1)
-        private val COL_X2 = intArrayOf(-1, 24, 46, 58, 66, 90, 98)
-        private val COL_W = intArrayOf(3, 2, 1, 1, 2, 1, 2)
+        private val COL_X = intArrayOf(22, 48, 66, 83, 94, -1, -1)
+        private val COL_X2 = intArrayOf(-1, 23, 41, 57, 67, 89, 99)
+        // How wide each may be
+        private val COL_W = intArrayOf(24, 16, 12, 8, 24, 0, 0)
+        private val COL_W2 = intArrayOf(0, 16, 12, 8, 20, 8, 20)
         private const val WX = 2; private const val WY = 24
         private const val SIDE_X = 146; private const val NOTE_X = 120
-        private fun hex(v: Int) = Tracker.hex(v)
 
         private val LONG_NAMES = arrayOf("PULSE 1", "PULSE 2", "TRIANGLE", "NOISE", "SAMPLES", "VRC6 P1", "VRC6 P2", "VRC6 SAW")
         private val MACRO_NAMES = arrayOf("VOLUME", "ARPEGGIO", "PITCH", "DUTY")
@@ -921,6 +1042,15 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             arrayOf("MOVING AROUND",
                 "!TABS", "OPEN A SCREEN", "!GO RIGHT, OR DRAG", "MORE CHANNELS", "!B + LEFT/RIGHT", "NEXT CHANNEL", "!B + UP/DOWN", "NEXT FRAME",
                 "!TAP PU1 PU2 TRI...", "MUTE. HOLD: SOLO", "!TAP THE TOP OF PATT", "SECOND COMMAND"),
+            arrayOf("PATTERNS",
+                "!NEW>", "AN EMPTY ONE HERE", "!COPY>", "MAKE THIS ITS OWN. 3X", "BELOW MEANS 3 FRAMES", "PLAY IT", "!LIST>", "ALL PATTERNS, IN SONG",
+                "ORDER. B TAKES A", "NUMBER TO PASTE ON", "SONG"),
+            arrayOf("NAMES AND ORDER",
+                "!TAP A PATTERN'S TITLE", "GIVE IT A NAME", "!TAP A SONG ROW NO.", "NAME THE PART THAT", "STARTS THERE", "!PROJ, SORT NUMBERS",
+                "NUMBERS IN SONG ORDER", "IT SOUNDS THE SAME"),
+            arrayOf("NUMBERS",
+                "!12", "MOST NUMBERS. A + UP", "OR DOWN: BY TEN", "!3.7", "TWO VALUES IN ONE, 0", "TO 9, THEN A TO F. UP", "CHANGES THE FIRST AND", "RIGHT THE SECOND",
+                "!+2 -5", "HIGHER OR LOWER", "!END", "H, END: SILENCE"),
             arrayOf("COPY AND PASTE",
                 "!SELECT + B", "START MARKING", "!B AGAIN", "CHANNEL, THEN FRAME", "!B, WHILE MARKING", "COPY", "!SELECT + A", "PASTE",
                 "!UNDO", "UNDO. HOLD: REDO"),

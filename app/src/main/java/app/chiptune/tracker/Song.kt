@@ -1,59 +1,19 @@
 package app.chiptune.tracker
 
-/**
- * A whole song in one flat byte array. Every editable value on every screen is one byte at a
- * known address, which keeps undo, copy/paste and saving trivial, and lets the audio thread
- * read while the UI thread edits.
- */
-class Song {
-    val d = ByteArray(SIZE)
-
+/** A Game Boy song. Besides chains and phrases for four channels it holds the synths and their waves. */
+class Song : ChainSong(SIZE, 4, 16, I_TABLE, Cmd.LETTERS) {
     init { clear() }
 
-    operator fun get(a: Int) = d[a].toInt() and 0xFF
-    operator fun set(a: Int, v: Int) { d[a] = v.toByte() }
-
-    var name: String
-        get() = readText(NAME, 16)
-        set(v) = writeText(NAME, 16, v)
-
-    /** Tempo bytes below 40 stand for 256 to 295 BPM. */
-    val bpm get() = bpmOf(this[TEMPO])
-
-    fun instrName(i: Int) = readText(INSTR_NAME + i * 8, 5)
-    fun setInstrName(i: Int, v: String) = writeText(INSTR_NAME + i * 8, 5, v)
-
-    private fun readText(a: Int, n: Int): String {
-        val sb = StringBuilder()
-        for (i in 0 until n) { val c = this[a + i]; if (c == 0) break; sb.append(c.toChar()) }
-        return sb.toString()
-    }
-
-    private fun writeText(a: Int, n: Int, v: String) {
-        val s = v.uppercase().filter { it in ' '..'_' }
-        for (i in 0 until n) this[a + i] = if (i < s.length) s[i].code else 0
-    }
-
     fun clear() {
-        d.fill(0)
+        wipe()
         this[TEMPO] = 128
         this[MASTER] = 7
         name = "UNTITLED"
-        d.fill(-1, SONG, SONG + 256 * 4)
-        for (i in 0 until 128 * 16) this[CHAIN + i * 2] = NONE
-        for (i in 0 until 256 * 16) this[PHRASE + i * 4 + 1] = NONE
-        for (i in 0 until 64) resetInstr(i, 0)
-        for (g in 0 until 32) { this[GROOVE + g * 16] = 6; this[GROOVE + g * 16 + 1] = 6 }
-        for (b in 0 until 16) {
-            val a = SYNTH + b * 16
-            this[a + SY_SHAPE] = b % 3
-            this[a + SY_START_VOL] = 0x10; this[a + SY_END_VOL] = 0x10
-            this[a + SY_START_CUT] = 0xFF; this[a + SY_END_CUT] = 0x20
-            Synth.generate(this, b)
-        }
     }
 
-    fun defaultInstr(type: Int): ByteArray {
+    override fun plays(ch: Int, type: Int) = Song.plays(ch, type)
+
+    override fun defaultInstr(type: Int): ByteArray {
         val b = ByteArray(16)
         b[I_TYPE] = type.toByte()
         b[I_ENV] = (if (type == T_WAVE || type == T_KIT) 3 else if (type == T_NOISE) 0xA2 else 0xA3).toByte()
@@ -68,116 +28,77 @@ class Song {
         return b
     }
 
-    fun resetInstr(i: Int, type: Int) =
-        System.arraycopy(defaultInstr(type), 0, d, INSTR + i * 16, 16)
-
-    fun instrType(i: Int) = this[INSTR + (i and 63) * 16 + I_TYPE] and 3
-
-    // ---- finding free slots -------------------------------------------------------------
-
-    fun chainEmpty(c: Int) = (0 until 16).all { this[CHAIN + (c * 16 + it) * 2] == NONE }
-    fun phraseEmpty(p: Int) = (0 until 16).all {
-        val a = PHRASE + (p * 16 + it) * 4
-        this[a] == 0 && this[a + 1] == NONE && this[a + 2] == 0
+    override fun blank(a: Int) = when {
+        a < INSTR || a >= SONG -> super.blank(a)
+        a >= WAVE -> if (a < WAVE + SYNTHS * 512) FIRST_WAVES[(a - WAVE) / 512 % 3][(a - WAVE) % 512].toInt() else 0
+        a >= SYNTH -> Synth.first((a - SYNTH) / 16, (a - SYNTH) % 16)
+        else -> FIRST_INSTR[(a - INSTR) % 16]
     }
 
-    fun freeChain(): Int {
-        val used = BooleanArray(256)
-        for (i in 0 until 1024) used[this[SONG + i]] = true
-        return (0 until 128).firstOrNull { !used[it] && chainEmpty(it) } ?: -1
-    }
-
-    fun freePhrase(): Int {
-        val used = BooleanArray(256)
-        for (i in 0 until 128 * 16) used[this[CHAIN + i * 2]] = true
-        return (0 until 255).firstOrNull { !used[it] && phraseEmpty(it) } ?: -1
-    }
-
-    fun freeInstr(except: Int = -1): Int {
-        val used = BooleanArray(256)
-        for (i in 0 until 256 * 16) used[this[PHRASE + i * 4 + 1]] = true
-        return (0 until 64).firstOrNull { it != except && !used[it] && instrUntouched(it) } ?: -1
-    }
-
-    /** Whether an instrument has no name and still has the settings that its type starts with. */
-    fun instrUntouched(i: Int): Boolean {
-        val def = defaultInstr(instrType(i))
-        return instrName(i).isEmpty() && (0 until 16).all { d[INSTR + i * 16 + it] == def[it] }
-    }
-
-    /** The numbers that a command has in phrases and tables. */
-    private fun mentioned(letter: Char): Set<Int> {
-        val c = Cmd.id(letter); val out = HashSet<Int>()
-        for (i in 0 until 256 * 16) if (this[PHRASE + i * 4 + 2] == c) out += this[PHRASE + i * 4 + 3]
-        for (i in 0 until 32 * 16) for (k in intArrayOf(2, 4)) if (this[TABLE + i * 6 + k] == c) out += this[TABLE + i * 6 + k + 1]
-        return out
-    }
-
-    fun freeGroove(): Int {
-        val used = mentioned('G').map { it and 31 }
-        return (1 until 32).firstOrNull { g -> g !in used && (0 until 16).all { this[GROOVE + g * 16 + it] == if (it < 2) 6 else 0 } } ?: -1
-    }
-
-    fun freeTable(except: List<Int> = emptyList()): Int {
-        val used = BooleanArray(256)
-        for (t in mentioned('A') + except) used[t] = true
-        for (i in 0 until 64) used[this[INSTR + i * 16 + I_TABLE]] = true
-        return (0 until 32).firstOrNull { t ->
-            !used[t] && (0 until 96).all { d[TABLE + t * 96 + it].toInt() == 0 }
-        } ?: -1
+    override fun clean(a: Int, v: Int) = when {
+        a < INSTR || a >= SONG -> super.clean(a, v)
+        a >= WAVE -> v and 15
+        a >= SYNTH -> v and 255
+        else -> when ((a - INSTR) % 16) { I_TYPE -> v and 3; I_TABLE -> if (v < TABLES) v else NONE; I_SHAPE -> v.coerceAtMost(SYNTHS - 1); else -> v and 255 }
     }
 
     // ---- file format --------------------------------------------------------------------
 
-    fun toBytes() = Chip.write(Chip.GAME_BOY, d)
+    fun toBytes() = Chip.write(Chip.GAME_BOY, this)
 
     /** Returns false, leaving the song untouched, when [b] is not a valid song file. */
     fun fromBytes(b: ByteArray): Boolean {
-        val buf = Chip.read(b, Chip.GAME_BOY, SIZE) ?: return false
-        sanitize(buf)
-        System.arraycopy(buf, 0, d, 0, SIZE)
+        val was = moment()
+        if (Chip.read(b, Chip.GAME_BOY, this)) return true
+        back(was)
+        old(Chip.readOld(b, Chip.GAME_BOY, 35136) ?: return false)
         return true
     }
 
-    /** Clamps values from a file so that no reference can point outside the song. */
-    private fun sanitize(b: ByteArray) {
+    /** Takes over a song from the time when everything was one byte, with 128 chains and 255 phrases. */
+    private fun old(b: ByteArray) {
         fun u(a: Int) = b[a].toInt() and 0xFF
-        if (u(MASTER) > 7) b[MASTER] = 7
-        for (i in 0 until 1024) if (u(SONG + i) > 127) b[SONG + i] = -1
-        for (i in 0 until 256 * 16) {
-            val a = PHRASE + i * 4
-            if (u(a) > NOTE_MAX) b[a] = 0
-            if (u(a + 1) > 63) b[a + 1] = -1
-            if (u(a + 2) >= Cmd.LETTERS.length) b[a + 2] = 0
-        }
+        clear()
+        this[TEMPO] = u(0).let { if (it < 40) it + 256 else it }; this[TRANSPOSE] = u(1); this[MASTER] = u(2).coerceAtMost(7)
+        for (i in 0..15) this[NAME + i] = u(16 + i) and 127
+        val chains = 64 + 1024; val phrases = chains + 4096; val instrs = phrases + 16384; val names = instrs + 1024
+        val tables = names + 512; val grooves = tables + 3072; val synths = grooves + 512; val waves = synths + 256
+        for (i in 0 until 1024) this[SONG + i] = u(64 + i).let { if (it < 128) it else NONE }
+        for (i in 0 until 128 * 16) { this[CHAIN + i * 2] = u(chains + i * 2).let { if (it < 255) it else NONE }; this[CHAIN + i * 2 + 1] = u(chains + i * 2 + 1) }
+        for (p in 0 until 255) oldPhrase(p, b, phrases + p * 64)
         for (i in 0 until 64) {
-            val a = INSTR + i * 16
-            b[a + I_TYPE] = (u(a + I_TYPE) and 3).toByte()
-            if (u(a + I_TABLE) > 31) b[a + I_TABLE] = -1
+            val x = b.copyOfRange(instrs + i * 16, instrs + i * 16 + 16)
+            x[I_TYPE] = (x[I_TYPE].toInt() and 3).toByte()
+            if (x[I_TABLE] !in 0..31) x[I_TABLE] = -1
+            if (x[I_TYPE].toInt() == T_WAVE) x[I_SHAPE] = (x[I_SHAPE].toInt() and 15).toByte()
+            putInstr(i, x)
         }
-        for (i in 0 until 32 * 16) for (c in intArrayOf(2, 4))
-            if (u(TABLE + i * 6 + c) >= Cmd.LETTERS.length) b[TABLE + i * 6 + c] = 0
-        for (i in 0 until 256 * 32) b[WAVE + i] = (u(WAVE + i) and 15).toByte()
+        oldTables(b, names, tables, grooves)
+        for (i in 0 until 256) this[SYNTH + i] = u(synths + i)
+        for (i in 0 until 256 * 32) this[WAVE + i] = u(waves + i) and 15
     }
 
     companion object {
-        const val NONE = 0xFF
-        const val NOTE_MAX = 108
-
-        const val TEMPO = 0
-        const val TRANSPOSE = 1
+        const val NONE = Cells.NONE
+        const val NOTE_MAX = ChainSong.NOTE_MAX
+        const val TEMPO = ChainSong.TEMPO
+        const val TRANSPOSE = ChainSong.TRANSPOSE
         const val MASTER = 2
-        const val NAME = 16
-        const val SONG = 64
-        const val CHAIN = SONG + 256 * 4
-        const val PHRASE = CHAIN + 128 * 16 * 2
-        const val INSTR = PHRASE + 256 * 16 * 4
-        const val INSTR_NAME = INSTR + 64 * 16
-        const val TABLE = INSTR_NAME + 64 * 8
-        const val GROOVE = TABLE + 32 * 16 * 6
-        const val SYNTH = GROOVE + 32 * 16
-        const val WAVE = SYNTH + 16 * 16
-        const val SIZE = WAVE + 256 * 32
+        const val NAME = ChainSong.NAME
+        const val CHAIN = ChainSong.CHAIN
+        const val PHRASE = ChainSong.PHRASE
+        const val TABLE = ChainSong.TABLE
+        const val GROOVE = ChainSong.GROOVE
+        const val INSTR_NAME = ChainSong.INSTR_NAME
+        const val INSTR = ChainSong.INSTR
+        const val SYNTHS = 1000
+        const val SYNTH = INSTR + INSTRS * 16
+        const val WAVE = SYNTH + SYNTHS * 16
+        const val SONG = ChainSong.SONG
+        const val SIZE = SONG + MANY * 4
+
+        private val FIRST_INSTR = intArrayOf(T_PULSE, 0xA3, 2, 0, 3, NONE, 1, 1, 0, 0, 0, 0, 2, 15, 0, 0)
+        private val FIRST_WAVES by lazy { Array(3) { b -> Synth.make { Synth.first(b, it) } } }
 
         const val T_PULSE = 0
         const val T_WAVE = 1
@@ -219,11 +140,9 @@ class Song {
         }
         val CHANNEL_TYPE = intArrayOf(T_PULSE, T_PULSE, T_WAVE, T_NOISE)
 
-        fun bpmOf(v: Int) = if (v < 40) v + 256 else v
-
         private val NAMES = arrayOf("C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-")
         fun noteName(n: Int) =
-            if (n == 0) "---" else NAMES[(n - 1) % 12] + "3456789AB"[((n - 1) / 12).coerceAtMost(8)]
+            if (n == 0) "---" else NAMES[(n - 1) % 12] + (((n - 1) / 12).coerceAtMost(8) + 3)
     }
 }
 
@@ -231,10 +150,10 @@ object Cmd {
     /** Index 0 means "no command". */
     const val LETTERS = "-ABCDEFGHKLMOPRSTVWZ"
     val HELP = arrayOf(
-        "", "TABLE XX  20=STOP", "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE XX TICKS",
-        "ENVELOPE / WAVE VOL", "FINE / WAVE FRAME", "GROOVE XX", "HOP ROW Y  FF=STOP",
-        "KILL AFTER XX TICKS", "SLIDE TO NOTE, TIME", "MASTER VOL L,R 0-7", "OUTPUT 1=L 2=R 3=LR",
-        "PITCH BEND 01+ FF-", "RETRIG VOL X RATE Y", "SWEEP / NOISE SHAPE", "TEMPO (HEX BPM)",
+        "", "TABLE, OR OFF", "MAYBE PLAY, X=CHANCE", "CHORD +X +Y SEMIS", "DELAY NOTE, IN TICKS",
+        "ENVELOPE / WAVE VOL", "FINE / WAVE FRAME", "GROOVE", "HOP TO ROW, OR END",
+        "KILL AFTER TICKS", "SLIDE TO NOTE, TICKS", "MASTER VOL L,R 0-7", "OUTPUT 1=L 2=R 3=LR",
+        "PITCH BEND", "RETRIG VOL X RATE Y", "SWEEP / NOISE SHAPE", "TEMPO, BPM",
         "VIBRATO SPEED,DEPTH", "DUTY / WAVE SPD,LEN", "RANDOMIZE LAST CMD",
     )
     fun id(c: Char) = LETTERS.indexOf(c)

@@ -34,7 +34,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
     private var jumpRow = 0
     private var halting = false
     private var stopAtEnd = false
-    private val been = BooleanArray(256)
+    private val been = BooleanArray(NesSong.MAX_FRAMES + 1)
     private val rnd = Random(7)
 
     fun post(e: () -> Unit) { events.add(e) }
@@ -233,7 +233,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             val n = song[a]; val i = song[a + NesSong.C_INSTR]; val v = song[a + NesSong.C_VOL]
             var ticks = 0
             for (k in 0..1) {
-                val x = song[a + NesSong.C_FX + k * 2 + 1]
+                val x = song[a + NesSong.C_FX + k * 2 + 1] and 255
                 when (Fx.LETTERS[song[a + NesSong.C_FX + k * 2]]) {
                     'B' -> if (rnd.nextInt(16) >= (x shr 4) + x / 0xF0) return
                     'L' -> ticks = x.coerceAtLeast(1)
@@ -254,7 +254,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
                     if (i != NesSong.NONE) startMacros()
                 } else start(n, instr, vol / 8)
             }
-            for (k in 0..1) command(Fx.LETTERS[song[a + NesSong.C_FX + k * 2]], song[a + NesSong.C_FX + k * 2 + 1])
+            for (k in 0..1) command(Fx.LETTERS[song[a + NesSong.C_FX + k * 2]], song[a + NesSong.C_FX + k * 2 + 1] and 255)
         }
 
         private fun command(c: Char, v: Int) {
@@ -320,7 +320,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             val a = song.macro(instr, m)
             val len = song[a]
             if (at[m] >= len) return false
-            now[m] = song.d[a + NesSong.M_VAL + at[m]].toInt()
+            now[m] = song.signed(a + NesSong.M_VAL + at[m])
             val loop = song[a + NesSong.M_LOOP]; val rel = song[a + NesSong.M_REL]
             val next = at[m] + 1
             at[m] = when {
@@ -509,13 +509,13 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
 
         /** Renders the song once through and calls [write] with blocks of stereo samples. */
         fun export(song: NesSong, rate: Int, write: (ShortArray, Int) -> Unit): Int {
-            val e = NesEngine(NesSong().also { System.arraycopy(song.d, 0, it.d, 0, NesSong.SIZE) }, rate)
+            val e = NesEngine(NesSong().also { it.back(song.moment()) }, rate)
             e.stopAtEnd = true
             e.playSong(0)
             val block = 64
             val buf = ShortArray(block * 2)
             var total = 0
-            do { e.render(buf, block); write(buf, block); total += block } while (e.playing && total < rate * 60 * 12)
+            do { e.render(buf, block); write(buf, block); total += block } while (e.playing && total < rate * 60 * 180)
             for (i in 0 until rate / 4 / block) { e.render(buf, block); write(buf, block); total += block }
             return total
         }

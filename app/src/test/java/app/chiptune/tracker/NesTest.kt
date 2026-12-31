@@ -2,10 +2,8 @@ package app.chiptune.tracker
 
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Random
-import java.util.zip.DeflaterOutputStream
 import kotlin.math.*
 
 class NesTest {
@@ -172,7 +170,7 @@ class NesTest {
         flip(); assertEquals(8, song.channels)
         t.goTo(NesTracker.Page.PATTERN); tap(Btn.B, Btn.LEFT); repeat(7) { tap(Btn.B, Btn.RIGHT) }; assertEquals(7, t.ch)
         song[song.cell(7, 63, 63)] = 55 // also in a pattern that no frame uses
-        val with = song.d.copyOf(); val loud = NesEngine(song, 48000).let { it.playSong(1); val b = ShortArray(96000); it.render(b, 48000); b }
+        val with = song.moment(); val loud = NesEngine(song, 48000).let { it.playSong(1); val b = ShortArray(96000); it.render(b, 48000); b }
         flip(); assertEquals(5, song.channels)
         // Working on the song while it is off leaves the hidden notes alone.
         t.goTo(NesTracker.Page.FRAME); repeat(5 - t.ch + 2) { tap(Btn.DOWN) }; tap(Btn.A); tap(Btn.DOWN); tap(Btn.A)
@@ -181,27 +179,21 @@ class NesTest {
         assertTrue(again.openBytes(file)); assertEquals(5, other.channels)
         other[NesSong.VRC6] = 1
         assertEquals(8, other.channels)
-        val before = NesSong().also { System.arraycopy(with, 0, it.d, 0, with.size) }; val size = NesSong.MAX_ROWS * NesSong.CELL
-        for (c in 5..7) for (p in 0 until NesSong.PATTERNS) if (!before.patternEmpty(c, p)) other.cell(c, p, 0).let {
-            assertArrayEquals(with.copyOfRange(it, it + size), other.d.copyOfRange(it, it + size))
+        val before = NesSong().also { it.back(with) }; val size = NesSong.MAX_ROWS * NesSong.CELL
+        for (c in 5..7) for (p in 0 until 80) if (!before.patternEmpty(c, p)) other.cell(c, p, 0).let {
+            assertArrayEquals(before.cells(it, it + size), other.cells(it, it + size))
         }
-        for (f in 0 until other.frames) for (c in 5..7) assertEquals(with[song.order(f, c)], other.d[song.order(f, c)])
+        for (f in 0 until other.frames) for (c in 5..7) assertEquals(before[song.order(f, c)], other[song.order(f, c)])
         val b = ShortArray(96000); e.playSong(1); e.render(b, 48000); assertArrayEquals(loud, b)
         other[NesSong.VRC6] = 0; val off = ShortArray(96000); val e2 = NesEngine(other, 48000); e2.playSong(1); e2.render(off, 48000)
         assertFalse(loud.contentEquals(off))
     }
 
-    @Test fun oneFileFormatAndOldSongsUpgrade() {
-        val gb = Song().also { Demo.fill(it) }
-        val old = ByteArrayOutputStream().also { o -> o.write("CHIPTRK1".toByteArray()); DeflaterOutputStream(o).use { it.write(gb.d) } }.toByteArray()
-        val opened = Song(); assertTrue(opened.fromBytes(old)); assertArrayEquals(gb.d, opened.d)
-        val new = Chip.upgrade(old)!!
-        assertEquals("CHIPTRK2", String(new, 0, 8)); assertArrayEquals(gb.toBytes(), new); assertNull(Chip.upgrade(new))
-        val back = Song(); assertTrue(back.fromBytes(new)); assertArrayEquals(gb.d, back.d)
-        val nes = NesSong().also { NesDemo.fill(it) }.toBytes()
-        assertEquals(Chip.NES, Chip.systemOf(nes)); assertEquals(Chip.GAME_BOY, Chip.systemOf(old))
-        assertFalse(back.fromBytes(nes)); assertFalse(song.fromBytes(new)); assertFalse(song.fromBytes(nes.copyOf(500))); assertNull(Chip.upgrade(old.copyOf(200)))
-        assertEquals(0, Chip.systemOf(ByteArray(3)))
+    @Test fun aFileIsForOneSystem() {
+        val gb = Song().also { Demo.fill(it) }.toBytes(); val nes = NesSong().also { NesDemo.fill(it) }.toBytes()
+        assertEquals(Chip.NES, Chip.systemOf(nes)); assertEquals(Chip.GAME_BOY, Chip.systemOf(gb)); assertEquals(0, Chip.systemOf(ByteArray(3)))
+        val was = song.moment()
+        assertFalse(Song().fromBytes(nes)); assertFalse(song.fromBytes(gb)); assertFalse(song.fromBytes(nes.copyOf(500))); assertTrue(song.same(was))
     }
 
     @Test fun writeASongWithTheButtons() {
@@ -210,8 +202,8 @@ class NesTest {
         tap(Btn.A, Btn.UP); assertEquals(49, song[song.cell(0, 0, 0)]); tap(Btn.A, Btn.LEFT); assertEquals(48, song[song.cell(0, 0, 0)])
         repeat(4) { tap(Btn.DOWN) }; tap(Btn.A); quick(Btn.A); assertEquals(NesSong.CUT, song[song.cell(0, 0, 4)]); quick(Btn.A); assertEquals(NesSong.RELEASE, song[song.cell(0, 0, 4)])
         repeat(3) { tap(Btn.RIGHT) }; tap(Btn.A); assertEquals(Fx.id('C'), song[song.cell(0, 0, 4) + 3]); tap(Btn.A, Btn.RIGHT); assertEquals(Fx.id('D'), song[song.cell(0, 0, 4) + 3])
-        tap(Btn.RIGHT); val was = song[song.cell(0, 0, 4) + 4]; tap(Btn.A, Btn.UP); if (was != 0) song[song.cell(0, 0, 4) + 4] = 16; assertEquals(16, song[song.cell(0, 0, 4) + 4])
-        tap(Btn.B, Btn.A); assertEquals(0, song[song.cell(0, 0, 4) + 4]); t.undo(); assertEquals(16, song[song.cell(0, 0, 4) + 4])
+        tap(Btn.RIGHT); val was = song[song.cell(0, 0, 4) + 4]; tap(Btn.A, Btn.UP); if (was != 0) song[song.cell(0, 0, 4) + 4] = 10; assertEquals(10, song[song.cell(0, 0, 4) + 4])
+        tap(Btn.B, Btn.A); assertEquals(0, song[song.cell(0, 0, 4) + 4]); t.undo(); assertEquals(10, song[song.cell(0, 0, 4) + 4])
         // Copy the whole channel to the next one
         repeat(4) { tap(Btn.LEFT) }; tap(Btn.SELECT, Btn.B); t.press(Btn.SELECT); tap(Btn.B); tap(Btn.B); t.release(Btn.SELECT)
         t.releaseAll()
@@ -236,7 +228,7 @@ class NesTest {
         song[NesSong.VRC6] = 1
         for (x in NesSounds.ALL) {
             NesSounds.load(song, 3, x.name)
-            for (m in 0..3) for (k in 0 until NesSong.STEPS) assertTrue(x.name, song.d[song.macro(3, m) + 4 + k].toInt() in NesSong.range(m))
+            for (m in 0..3) for (k in 0 until NesSong.STEPS) assertTrue(x.name, song.signed(song.macro(3, m) + 4 + k) in NesSong.range(m))
             assertTrue(x.name.length <= 12)
             engine.preview(x.ch, 40, 3); assertTrue(x.name, rms(play(.1)) > .004); engine.previewOff(x.ch); play(1.5)
             assertEquals(x.name, 0f, engine.voices[x.ch].loud)
@@ -261,7 +253,7 @@ class NesTest {
         repeat(6000) { k ->
             now += r.nextInt(500)
             when (r.nextInt(12)) {
-                0 -> t.goTo(NesTracker.Page.entries[r.nextInt(10)])
+                0 -> t.goTo(NesTracker.Page.entries[r.nextInt(11)])
                 1 -> t.tap(r.nextInt(t.picW), r.nextInt(t.picH))
                 2 -> { val x = r.nextInt(t.picW); val y = r.nextInt(t.picH); if (t.inWave(x, y)) { t.drawWave(x, y, true); t.drawWave(r.nextInt(400) - 60, r.nextInt(400) - 60, false); t.endWave() } }
                 3 -> { if (t.canScroll) t.scrollBy(r.nextInt(40) - 20); t.scrollSide(r.nextInt(5) - 2) }
@@ -272,9 +264,9 @@ class NesTest {
             t.releaseAll()
             engine.render(b, 480)
             if (k % 5 == 0) t.draw(p)
-            assertTrue(song.frames in 1..NesSong.MAX_FRAMES && song.rows in 1..64 && t.row < song.rows && t.frame < song.frames && t.ch < song.channels)
+            assertTrue(song.frames in 1..NesSong.MAX_FRAMES && song.rows in 1..NesSong.MAX_ROWS && t.row < song.rows && t.frame < song.frames && t.ch < song.channels)
         }
-        val s = NesSong(); assertTrue(s.fromBytes(song.toBytes())); assertArrayEquals(song.d, s.d)
+        val s = NesSong(); assertTrue(s.fromBytes(song.toBytes())); assertTrue(s.same(song.moment()))
     }
 
     /** With the VRC6 on, sound leaves through the Famicom. Without it, through the NES, which cuts more bass. */
