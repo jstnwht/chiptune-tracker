@@ -4,7 +4,7 @@ Four music trackers for Android in one app, each with its own sound engine and s
 
 - **Game Boy**, which works like LSDj: two square wave channels, a wave channel for synths, drawn waves and drum
   samples, and a noise channel
-- **NES**, which works like FamiTracker: two pulses, triangle, noise and samples, plus the three channels of the
+- **NES**, which works like the Game Boy one: two pulses, triangle, noise and samples, plus the three channels of the
   VRC6 cartridge chip when you turn them on
 - **Sega Genesis**, which works like the Game Boy one: six FM channels, the last of which can play drum samples, three
   squares and noise
@@ -30,9 +30,9 @@ changes nothing in the song, and WAV files stay stereo.
 
 ## The NES tracker
 
-It looks and works like the Game Boy tracker. SONG lists the frames of the song, with the pattern that each channel plays.
-Go right, or drag sideways, for the channels after the fourth. PATT shows the notes of one channel. A row has a note, an
-instrument, a volume and two commands. START loops the frame on the screen, and SELECT + START plays the song from there.
+Songs, chains and phrases work as in the Game Boy tracker, described below. There are five channels, or eight with the VRC6: on
+SONG, go right or drag sideways for the ones after the fourth. A row of a phrase also has a volume and a second command. Go right
+to see it, or tap the line above the notes.
 
 | Channel | Sound |
 | --- | --- |
@@ -50,12 +50,12 @@ little more bass and treble than the NES.
 
 | Tab | Screen |
 | --- | --- |
-| SONG | The frames of the song, and which pattern each channel plays in them. Press A twice for a new pattern. NEW>, COPY> and LIST> work as in [Organizing phrases](#organizing-phrases) |
-| FRAM | One frame, with buttons to add, repeat, copy and remove frames |
-| PATT | The notes. Press A twice for a note cut, three times for a release |
+| SONG | Which chains each channel plays |
+| CHAN | The phrases in a chain. TSP moves a phrase up or down in semitones, but not on NOI and DMC |
+| PHRS | The notes. Press A twice for a note cut, three times for a release |
 | INST | An instrument: how volume, arpeggio, pitch and pulse width change while a note plays, and SAVE and LOAD for presets |
 | DRAW | Draw those changes with a finger, 60 steps a second |
-| PROJ | System, tempo, speed, pattern length, VRC6 and colors |
+| PROJ | System, tempo, speed, transpose, VRC6 and colors |
 | FILE | Save, load, new song, WAV export, and song files in and out |
 | MIXR | Mute channels or hear one alone |
 | SNDS | Ready-made instruments, and your own |
@@ -67,7 +67,6 @@ Commands that both systems have use the same letters. B, C, D, E, F, H, K, L, P,
 | | On the NES |
 | --- | --- |
 | E | Works on every channel with a volume. Y 1-7 fades out and 9-F fades in |
-| H | Goes to that row of the next frame, after the row it is on. FF stops the song |
 | R | On samples, both digits together are the ticks between hits |
 | S | The sweep of the NES's own two pulses. Y 1-7 goes down and 9-F up |
 | T | Tempo. 96, which is 150, is normal |
@@ -81,11 +80,14 @@ These are only on the NES:
 | 3 | Glide | Glides to every new note at this speed, until 0 |
 | 7 | Tremolo | X speed, Y depth, until 00 |
 | I | Fade | Volume up by X or down by Y, until 00 |
-| J | Jump | Goes on with this frame |
+| J | Jump | After this row, all channels go on with this row of the song |
 | N | Speed | Ticks in each row |
 | Y | Sample speed | 0-F, and F is the fastest |
 
 The Game Boy's A, G, M and O have no NES version: there are no tables or grooves, and the NES sound is mono.
+
+Songs from when the NES tracker had frames and patterns still open. Each frame becomes a row of the song and each pattern a chain,
+and the song sounds the same.
 
 ## The Genesis tracker
 
@@ -196,7 +198,7 @@ The song you are working on is also kept when you leave the app.
 ## Organizing phrases
 
 Numbers go past FF, to 100, 101 and on up to 270F, which makes 10,000 phrases, as many chains and as many song rows. These
-help you keep track of them, on all four systems. On the NES they are for patterns, on SONG and PATT.
+help you keep track of them, on all four systems.
 
 - **NEW>** at the lower right adds one where you are: on CHAN and PHRS a new phrase right after this one in the chain, on
   SONG a new chain with a new phrase in it, on the next empty row.
@@ -267,7 +269,7 @@ F oo. Set PLAY to HOLD to stay on it. The vowels are clearest between C-5 and C-
 | Hold A + left/right | Change the value by 1 |
 | Hold A + up/down | Change the first of two digits, which is a step of 16, or a note by an octave |
 | Hold B + A | Delete |
-| Down on the last row of a phrase, up on the first | Go on in the next or the previous phrase of the chain. On the NES, in the next or the previous frame |
+| Down on the last row of a phrase, up on the first | Go on in the next or the previous phrase of the chain |
 | Hold B + direction pad | Go to the next phrase, chain, channel or number |
 | START | Play or stop what is on the screen |
 | SELECT + START | Play the whole song |
@@ -360,6 +362,7 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
 | --- | --- |
 | `Cells.kt` | What every song is made of: numbered cells, with undo and files |
 | `ChainSong.kt`, `Song.kt`, `GenSong.kt`, `SidSong.kt`, `NesSong.kt` | Song data |
+| `FrameSong.kt` | Opens NES songs from before they had chains and phrases |
 | `PhraseList.kt`, `Values.kt` | The list of phrases, and how numbers look and change |
 | `Chip.kt` | The `.chip` file format, shared by all systems. Files from older versions still open |
 | `Deck.kt` | What a tracker needs to be part of the app |
@@ -381,8 +384,8 @@ Uninstalling deletes your songs, so save them with FILE, EXPORT SONG before that
   structure, limits and features.
 - [Little Sound Dj effects commands](https://battleofthebits.com/lyceum/View/Little%20Sound%20Dj%20Effects%20Commands)
   on Battle of the Bits was the reference for what each command does.
-- [FamiTracker](https://github.com/HertzDevil/famitracker-all) by Jonathan Liss is the inspiration for the NES song structure
-  and instruments. Its source and the
+- [FamiTracker](https://github.com/HertzDevil/famitracker-all) by Jonathan Liss is the inspiration for the NES
+  instruments, volumes and second commands. Its source and the
   [Dn-FamiTracker effect list](https://dn-programming-core-management.github.io/Dn-help/hlp/effect_list.htm) were the
   references for what the NES commands do. The 16 vibrato depths come from it, and the rest is this app's own code. The app
   can't open FamiTracker files.

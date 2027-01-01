@@ -63,15 +63,15 @@ class ViewTest {
         shot(v, "nes_open")
         for (chip in 0..1) {
             s[NesSong.VRC6] = chip
-            t.goTo(NesTracker.Page.PATTERN); t.press(Btn.SELECT); t.press(Btn.START); t.releaseAll(); e.render(ShortArray(48000 * 18), 48000 * 9)
+            t.goTo(NesTracker.Page.PHRASE); t.press(Btn.SELECT); t.press(Btn.START); t.releaseAll(); e.render(ShortArray(48000 * 18), 48000 * 9)
             shot(v, "nes_play$chip")
             for (p in NesTracker.Page.entries) { t.goTo(p); shot(v, "nes_${p.name.lowercase()}$chip") }
             e.stop(); e.render(ShortArray(960), 480)
         }
         t.goTo(NesTracker.Page.SONG); repeat(8) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "nes_right")
-        t.goTo(NesTracker.Page.PATTERN); t.press(Btn.RIGHT); t.releaseAll(); repeat(5) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "nes_second")
+        t.goTo(NesTracker.Page.PHRASE); t.press(Btn.RIGHT); t.releaseAll(); repeat(5) { t.press(Btn.RIGHT); t.releaseAll() }; shot(v, "nes_second")
         t.goTo(NesTracker.Page.HELP); repeat(11) { t.tap(80, 100); shot(v, "nes_help${it + 2}") }
-        t.goTo(NesTracker.Page.PATTERN); t.theme = 1; shot(view(2400, 1080, t), "nes_wide"); t.theme = 2; shot(view(480, 800, t), "nes_tiny"); t.theme = 3; shot(v, "nes_dusk")
+        t.goTo(NesTracker.Page.PHRASE); t.theme = 1; shot(view(2400, 1080, t), "nes_wide"); t.theme = 2; shot(view(480, 800, t), "nes_tiny"); t.theme = 3; shot(v, "nes_dusk")
         // Tabs and touches land on the right screen and note.
         for (p in NesTracker.Page.entries.take(10)) { val at = v.spots()[p.tab]!!; event(v, MotionEvent.ACTION_DOWN, at); event(v, MotionEvent.ACTION_UP, at); assertEquals(p, t.page) }
     }

@@ -1,5 +1,6 @@
 package app.chiptune.tracker
 
+import app.chiptune.tracker.NesSong.Companion as S
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.abs
@@ -16,93 +17,102 @@ import kotlin.random.Random
  * others talk to it with [post].
  */
 class NesEngine(val song: NesSong, private val rate: Int) : Sound {
-    enum class Mode { STOP, SONG, FRAME }
-
     val voices = Array(8) { Voice(it) }
     val mute = BooleanArray(8)
-    @Volatile var mode = Mode.STOP; private set
-    @Volatile var frame = 0; private set
-    @Volatile var row = 0; private set
-    override val playing get() = mode != Mode.STOP
+    @Volatile var mode = Engine.Mode.STOP; private set
+    override val playing get() = mode != Engine.Mode.STOP
 
     private val events = ConcurrentLinkedQueue<() -> Unit>()
     @Volatile var speed = 6; private set
     @Volatile var tempo = 150; private set
     private var toTick = 0.0
     private var wait = 0            // how far away the next row is, in 1/150 ticks at tempo 1
-    private var jump = -1           // the frame that J or H asked for
-    private var jumpRow = 0
-    private var halting = false
+    private var jump = -1           // the song row that J asked for
     private var stopAtEnd = false
-    private val been = BooleanArray(NesSong.MAX_FRAMES + 1)
+    private val been = HashSet<Int>() // the song rows played so far
     private val rnd = Random(7)
 
     fun post(e: () -> Unit) { events.add(e) }
 
-    fun playSong(from: Int, atRow: Int = 0) = begin(Mode.SONG, from, atRow)
-    /** Plays one frame over and over. */
-    fun playFrame(which: Int) = begin(Mode.FRAME, which, 0)
+    fun playSong(row: Int) = post {
+        begin(Engine.Mode.SONG)
+        for (v in voices) v.playing = has(row, v.ch) && v.enterSongRow(row)
+        startOrHalt()
+    }
+
+    fun playChain(ch: Int, chain: Int) = post {
+        begin(Engine.Mode.CHAIN)
+        voices[ch].let { it.chain = chain; it.playing = it.loadPhrase() }
+        startOrHalt()
+    }
+
+    fun playPhrase(ch: Int, phrase: Int) = post {
+        begin(Engine.Mode.PHRASE)
+        voices[ch].let { it.phrase = phrase; it.playing = true }
+    }
+
     override fun stop() = post { halt() }
 
-    private fun begin(m: Mode, from: Int, atRow: Int) = post {
+    private fun has(row: Int, ch: Int) = row < ChainSong.MANY && song[S.SONG + row * 8 + ch] != S.NONE
+    private fun anyone() = voices.any { it.playing && it.ch < song.active }
+    private fun startOrHalt() { if (!anyone()) halt() }
+
+    private fun begin(m: Engine.Mode) {
         halt()
-        speed = song[NesSong.SPEED].coerceAtLeast(1); tempo = song[NesSong.TEMPO]
-        for (v in voices) v.reset()
-        been.fill(false)
-        frame = from; row = atRow - 1; jump = -1; halting = false
-        wait = 0; toTick = 0.0
-        been[from] = true
+        speed = song[S.SPEED].coerceAtLeast(1); tempo = song[S.TEMPO]
+        been.clear()
+        jump = -1; wait = 0; toTick = 0.0
         mode = m
     }
 
     private fun halt() {
-        mode = Mode.STOP
+        mode = Engine.Mode.STOP
         for (v in voices) v.reset()
     }
 
     /** Lets one note sound while the song stands still. */
-    fun preview(ch: Int, note: Int, instr: Int) = post { if (mode == Mode.STOP) voices[ch].let { it.reset(); it.start(note, instr, 15) } }
-    fun previewOff(ch: Int) = post { if (mode == Mode.STOP) voices[ch].letGo() }
+    fun preview(ch: Int, note: Int, instr: Int) = post { if (mode == Engine.Mode.STOP) voices[ch].let { it.reset(); it.start(note, instr, 15) } }
+    fun previewOff(ch: Int) = post { if (mode == Engine.Mode.STOP) voices[ch].letGo() }
 
     // ---- sequencer ----------------------------------------------------------------------
 
     private fun tick() {
-        if (mode != Mode.STOP) {
+        if (mode != Engine.Mode.STOP) {
             if (wait <= 0) { wait += speed * 150; nextRow() }
             wait -= tempo
         }
-        for (v in voices) if (v.ch < song.channels) v.tick() else v.reset()
+        for (v in voices) if (v.ch < song.active) v.tick() else v.still()
     }
 
     private fun nextRow() {
-        if (halting) return halt()
-        row++
-        if (jump >= 0 || row >= song.rows) {
-            row = if (jump >= 0) jumpRow else 0
-            if (mode == Mode.SONG) {
-                frame = if (jump >= 0) jump else frame + 1
-                if (frame >= song.frames) frame = 0
-                if (been[frame] && stopAtEnd) return halt()
-                been[frame] = true
-            }
-            row = row.coerceAtMost(song.rows - 1)
-            jump = -1
+        val to = jump; jump = -1
+        if (to >= 0 && mode == Engine.Mode.SONG) {
+            // Every channel goes along. Where the song has nothing, it starts again.
+            val row = if ((0..7).any { has(to, it) }) to else 0
+            val again = row in been
+            for (v in voices) { v.playing = has(row, v.ch) && v.enterSongRow(row); if (again) v.wrapped = true }
         }
-        for (ch in 0 until song.channels) {
-            val a = song.cell(ch, song[song.order(frame, ch)], row)
+        // Channels that are switched off move along, so that they are in the right place when they come back.
+        for (v in voices) if (v.playing) v.advance()
+        if (!anyone() || stopAtEnd && voices.all { !it.playing || it.ch >= song.active || it.wrapped }) return halt()
+        for (ch in 0 until song.active) {
+            val v = voices[ch]; if (!v.playing) continue
+            val at = v.phrase * 16 + v.phraseRow
             // The whole song listens to these, whichever channel they are on.
             for (k in 0..1) {
-                val v = song[a + NesSong.C_FX + k * 2 + 1]
-                when (Fx.LETTERS[song[a + NesSong.C_FX + k * 2]]) {
-                    'H' -> if (v == 0xFF) halting = true else { jump = frame + 1; jumpRow = v }
-                    'J' -> { jump = v; jumpRow = 0 }
-                    'N' -> speed = v.coerceIn(1, 31)
-                    'T' -> tempo = v.coerceAtLeast(32)
+                val a = fx(at, k); val x = song[a + 1]
+                when (Fx.LETTERS[song[a]]) {
+                    'J' -> jump = x
+                    'N' -> speed = x.coerceIn(1, 31)
+                    'T' -> tempo = x.coerceAtLeast(32)
                 }
             }
-            voices[ch].row(a)
+            v.row(at)
         }
     }
+
+    /** Where one of the two commands of a phrase row is. Rows are counted through all phrases. */
+    private fun fx(at: Int, k: Int) = if (k == 0) S.PHRASE + at * 4 + 2 else S.MORE + at * 3 + 1
 
     // ---- audio --------------------------------------------------------------------------
 
@@ -159,6 +169,17 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
     }
 
     inner class Voice(val ch: Int) {
+        // Where the sequencer is. The screen reads these to draw the play markers.
+        @Volatile var playing = false
+        @Volatile var songRow = 0
+        @Volatile var chain = 0
+        @Volatile var chainRow = 0
+        @Volatile var phrase = 0
+        @Volatile var phraseRow = 0
+        var wrapped = false
+        private var nextRow = 0
+        private var chainTsp = 0
+
         private var on = false
         private var held = false           // false once the note has been let go
         private var note = 0
@@ -208,7 +229,68 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
         @Volatile var loud = 0f; private set
         @Volatile var shown = 0; private set
 
+        fun loadPhrase(): Boolean {
+            if (chainRow > 15) return false
+            val a = S.CHAIN + (chain * 16 + chainRow) * 2
+            if (song[a] == S.NONE) return false
+            phrase = song[a]; chainTsp = song.signed(a + 1)
+            return true
+        }
+
+        /** Goes to a row of the song. Past the last one it goes back to the top of its block, which marks the end of the song. */
+        fun enterSongRow(row: Int): Boolean {
+            var r = row
+            nextRow = 0
+            for (guard in 0..ChainSong.MANY) {
+                if (!has(r, ch)) {
+                    wrapped = true
+                    r--
+                    while (r >= 0 && has(r, ch)) r--
+                    r++
+                    if (!has(r, ch)) return false
+                }
+                songRow = r; chainRow = 0; chain = song[S.SONG + r * 8 + ch]
+                been += r
+                if (loadPhrase()) return true
+                r++
+            }
+            return false
+        }
+
+        private fun nextPhrase(): Boolean {
+            if (mode == Engine.Mode.PHRASE) { wrapped = true; return true }
+            chainRow++
+            if (loadPhrase()) return true
+            chainRow = 0
+            if (mode == Engine.Mode.CHAIN) { wrapped = true; return loadPhrase() }
+            return enterSongRow(songRow + 1)
+        }
+
+        /** Goes on to the row that plays next. */
+        fun advance() {
+            for (guard in 0..16) {
+                if (nextRow > 15) { nextRow = 0; if (!nextPhrase()) return end() }
+                val at = phrase * 16 + nextRow
+                val k = (0..1).firstOrNull { song[fx(at, it)] == HOP } ?: break
+                val x = song[fx(at, k) + 1]
+                if (x == 0xFF) return end()
+                // A hop takes no time of its own: x=0 goes on to the next phrase.
+                if (x < 16 && !nextPhrase()) return end()
+                nextRow = x and 15
+            }
+            phraseRow = nextRow++
+        }
+
+        private fun end() { still(); playing = false }
+
+        /** Stops playing and goes back to the start. */
         fun reset() {
+            playing = false; wrapped = false; nextRow = 0; chainTsp = 0; chainRow = 0; phraseRow = 0
+            still()
+        }
+
+        /** Ends the sound and forgets every command. */
+        fun still() {
             on = false; held = false; vol = 15 * 8; bend = 0.0; glideFrom = 0.0
             glide = 0; trem = 0; tremPhase = 0; volSlide = 0; lastCmd = 0
             freshNote()
@@ -220,21 +302,22 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
             sweep = 0; repeat = 0; sampleRate = 15; cutIn = -1
         }
 
+        /** Plays a row, counted through all phrases. */
         fun row(a: Int) {
             if (delayed >= 0) { val d = delayed; delayed = -1; play(d) } // a wait that is longer than its row
-            for (k in 0..1) if (song[a + NesSong.C_FX + k * 2] == Fx.id('D')) {
-                delay = song[a + NesSong.C_FX + k * 2 + 1]
+            for (k in 0..1) if (song[fx(a, k)] == Fx.id('D')) {
+                delay = song[fx(a, k) + 1]
                 if (delay > 0) { delayed = a; return }
             }
             play(a)
         }
 
         private fun play(a: Int) {
-            val n = song[a]; val i = song[a + NesSong.C_INSTR]; val v = song[a + NesSong.C_VOL]
+            val n = transposed(song[S.PHRASE + a * 4]); val i = song[S.PHRASE + a * 4 + 1]; val v = song[S.MORE + a * 3]
             var ticks = 0
             for (k in 0..1) {
-                val x = song[a + NesSong.C_FX + k * 2 + 1] and 255
-                when (Fx.LETTERS[song[a + NesSong.C_FX + k * 2]]) {
+                val x = song[fx(a, k) + 1] and 255
+                when (Fx.LETTERS[song[fx(a, k)]]) {
                     'B' -> if (rnd.nextInt(16) >= (x shr 4) + x / 0xF0) return
                     'L' -> ticks = x.coerceAtLeast(1)
                     '3' -> glide = x
@@ -254,8 +337,12 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
                     if (i != NesSong.NONE) startMacros()
                 } else start(n, instr, vol / 8)
             }
-            for (k in 0..1) command(Fx.LETTERS[song[a + NesSong.C_FX + k * 2]], song[a + NesSong.C_FX + k * 2 + 1] and 255)
+            for (k in 0..1) command(Fx.LETTERS[song[fx(a, k)]], song[fx(a, k) + 1] and 255)
         }
+
+        /** Noise and samples keep their number, which is a sound more than a pitch. */
+        private fun transposed(n: Int) =
+            if (n !in 1..NesSong.NOTES || ch == NesSong.NOI || ch == NesSong.DMC) n else (n + chainTsp + song.signed(S.TRANSPOSE)).coerceIn(1, NesSong.NOTES)
 
         private fun command(c: Char, v: Int) {
             val x = v shr 4; val y = v and 15
@@ -493,6 +580,7 @@ class NesEngine(val song: NesSong, private val rate: Int) : Sound {
     }
 
     companion object {
+        private val HOP = Fx.id('H')
         const val CPU = 1789773.0
         private const val OVER = 4
         private const val TAPS = 63

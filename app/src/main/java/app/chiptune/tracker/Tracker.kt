@@ -59,7 +59,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     class Theme(val name: String, val bg: Int, val fg: Int, val dim: Int, val stripe: Int, val accent: Int, val body: Int)
 
     /** HEX is a pair of values with a digit each, and VALUE belongs to the command before it. See [Values]. */
-    enum class Kind { CHAIN, PHRASE, NOTE, INSTR, CMD, VALUE, HEX, SIGNED, TABLEREF, NUM, CHOICE, WAVE, ACTION }
+    enum class Kind { CHAIN, PHRASE, NOTE, INSTR, VOLUME, CMD, VALUE, HEX, SIGNED, TABLEREF, NUM, CHOICE, WAVE, ACTION }
 
     /** One editable spot on a screen, backed by one cell of the song unless it is an action. */
     class Cell(
@@ -590,8 +590,7 @@ class Tracker(val song: Song, private val engine: Engine, private val host: Host
     private fun clearSpare() {
         val q = list.here ?: return
         if (!list.onSpare) return say("IN USE, IT STAYS")
-        for (i in 0 until 64) song[Song.PHRASE + q.number * 64 + i] = if (i % 4 == 1) NONE else 0
-        song.setPhraseName(q.number, "")
+        song.clearPhrase(q.number)
         list.open(list.ch); say("${Values.number(q.number)} IS EMPTY NOW")
     }
 

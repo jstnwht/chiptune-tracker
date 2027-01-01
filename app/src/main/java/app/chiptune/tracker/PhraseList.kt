@@ -2,14 +2,10 @@ package app.chiptune.tracker
 
 import app.chiptune.tracker.Cells.Companion.NONE
 
-/** The list of a song's phrases, or patterns on the NES, one channel at a time. All trackers show the same one. */
+/** The list of a song's phrases, one channel at a time. All trackers show the same one. */
 class PhraseList(private val from: Source) {
     interface Source {
         val channelNames: Array<String>
-        /** What the list holds: PHRASES or PATTERNS. */
-        val title: String
-        /** What a row of the song is called: ROW or FRAME. */
-        val rowWord: String
         fun parts(ch: Int): List<Part>
         /** The ones that the song doesn't play. */
         fun spare(): List<Part>
@@ -40,7 +36,7 @@ class PhraseList(private val from: Source) {
         for (p in parts) {
             if (p.row != last) {
                 last = p.row
-                if (p.row >= 0) l += Line(null, "${from.rowWord} ${Values.number(p.row)} ${from.partName(p.row)}", if (p.chain != NONE) "CHAIN ${Values.number(p.chain)}" else "")
+                if (p.row >= 0) l += Line(null, "ROW ${Values.number(p.row)} ${from.partName(p.row)}", if (p.chain != NONE) "CHAIN ${Values.number(p.chain)}" else "")
             }
             l += Line(p, "", "")
         }
@@ -95,7 +91,7 @@ class PhraseList(private val from: Source) {
     }
 
     fun draw(p: Pixels, t: Tracker.Theme) {
-        p.text(0, 0, if (onSpare) "NOT IN THE SONG" else from.title, t.accent)
+        p.text(0, 0, if (onSpare) "NOT IN THE SONG" else "PHRASES", t.accent)
         "$total".let { p.textAt(Pixels.W - it.length * 8 - 2, 0, it, t.dim) }
         val wide = Pixels.W / pages
         for (i in 0 until pages) {
@@ -136,8 +132,6 @@ class PhraseList(private val from: Source) {
 
 /** The phrases of a song made of chains. */
 class ChainPhrases(private val song: ChainSong, override val channelNames: Array<String>, private val playing: (Part) -> Boolean) : PhraseList.Source {
-    override val title = "PHRASES"
-    override val rowWord = "ROW"
     override fun parts(ch: Int) = song.parts(ch)
     override fun spare() = song.spare()
     override fun partName(row: Int) = song.partName(row)

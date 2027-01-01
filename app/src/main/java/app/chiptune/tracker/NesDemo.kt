@@ -78,18 +78,21 @@ object NesDemo {
         "G1 D3 A#3,C2 E3 G3,F1 F3 A3,A#1 D3 F3", "G1 D3 A#3,A1 C#3 G3,D1 F3 A3,D1 F3 A3",
     )
 
+    private fun chains(ch: Int, p: Int) = ch * 5 + p
+    private fun phrases(ch: Int, p: Int) = chains(ch, p) * 4
+
     fun fill(s: NesSong) {
         s.clear()
         s.name = "LANTERN RUN"
         listOf("LEAD", "ECHO", "BASS", "HAT", "OPEN HAT", "PLUCK", "CRASH", "VRC6 PAD", "SAW STRINGS").forEachIndexed { i, n -> NesSounds.load(s, i, n) }
-        fun put(ch: Int, p: Int, r: Int, n: Int, i: Int = NesSong.NONE, v: Int = NesSong.NONE, fx: Char = '-', x: Int = 0, col: Int = 0) {
+        fun put(ch: Int, p: Int, r: Int, n: Int, i: Int = NesSong.NONE, v: Int = NesSong.NONE, fx: Char = '-', x: Int = 0) {
             if (r > 63) return
-            val a = s.cell(ch, p, r)
+            val at = phrases(ch, p) + r / 16; val a = NesSong.phrase(at, r % 16)
             if (n != 0) { s[a] = n; s[a + 1] = i }
-            if (v != NesSong.NONE) s[a + 2] = v
-            if (fx != '-') { s[a + 3 + col * 2] = Fx.id(fx); s[a + 4 + col * 2] = x }
+            if (v != NesSong.NONE) s[NesSong.more(at, r % 16)] = v
+            if (fx != '-') { s[a + 2] = Fx.id(fx); s[a + 3] = x }
         }
-        // Patterns 0 to 3 are the four lines above. Pattern 4 is the opening.
+        // Parts 0 to 3 are the four lines above, and part 4 is the opening. Each is a chain of four phrases on every channel.
         for (p in 0..4) {
             val chords = CHORDS[p % 4].split(",").map { c -> c.split(" ").map { note(it) } }
             if (p < 4) TUNE[p].split(Regex(" +")).forEachIndexed { k, t ->
@@ -124,7 +127,8 @@ object NesDemo {
         }
         put(NesSong.NOI, 0, 0, 1, CRASH, 15); put(NesSong.NOI, 2, 0, 1, CRASH, 15)
         val plan = intArrayOf(4, 0, 1, 2, 3, 0, 1, 2, 3)
-        s[NesSong.FRAMES] = plan.size
-        plan.forEachIndexed { f, p -> for (c in 0..7) s[s.order(f, c)] = p }
+        for (c in 0..7) for (p in 0..4) for (k in 0..3) s[NesSong.CHAIN + (chains(c, p) * 16 + k) * 2] = phrases(c, p) + k
+        plan.forEachIndexed { r, p -> for (c in 0..7) s[NesSong.SONG + r * 8 + c] = chains(c, p) }
+        s.sortNumbers()
     }
 }

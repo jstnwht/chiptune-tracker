@@ -7,7 +7,7 @@ fun Cells.cells(from: Int, to: Int) = IntArray(to - from) { this[from + it] }
 /** Writes anything anywhere, near the start of each kind of thing and also far away. */
 fun Cells.noise(r: Random) {
     val from = when (this) {
-        is NesSong -> intArrayOf(0, NesSong.ORDER, NesSong.PATTERN_NAME, NesSong.INSTR, NesSong.PATTERN, cell(3, 0, 0), cell(7, 0, 0))
+        is NesSong -> intArrayOf(0, NesSong.CHAIN, NesSong.PHRASE, ChainSong.PHRASE_NAME, NesSong.INSTR, NesSong.MORE, NesSong.SONG)
         else -> intArrayOf(0, ChainSong.CHAIN, ChainSong.PHRASE, ChainSong.PHRASE_NAME, ChainSong.TABLE, ChainSong.GROOVE, ChainSong.INSTR_NAME, ChainSong.INSTR, Song.SYNTH, ChainSong.SONG)
     }
     repeat(20000) { k ->

@@ -1,9 +1,9 @@
 package app.chiptune.tracker
 
-/** A phrase, or a pattern on the NES, where it is first heard: on channel [ch], in song row [row] and step [step] of its chain. */
+/** A phrase where it is first heard: on channel [ch], in song row [row] and step [step] of its chain. */
 class Part(val number: Int, val ch: Int, val row: Int, val step: Int, val chain: Int, var uses: Int)
 
-/** What all trackers but the NES one have in common: a song of chains, chains of phrases, tables and grooves. */
+/** What all trackers have in common: a song of chains, chains of phrases, tables and grooves. */
 abstract class ChainSong(size: Int, val channels: Int, private val instrSize: Int, private val tableCell: Int, private val letters: String) : Cells(size) {
     var name: String
         get() = readText(NAME, 16)
@@ -11,8 +11,8 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
 
     val bpm get() = this[TEMPO]
 
-    fun instrName(i: Int) = readText(INSTR_NAME + i * 8, 5)
-    fun setInstrName(i: Int, v: String) = writeText(INSTR_NAME + i * 8, 5, v)
+    open fun instrName(i: Int) = readText(INSTR_NAME + i * 8, 5)
+    open fun setInstrName(i: Int, v: String) = writeText(INSTR_NAME + i * 8, 5, v)
     fun phraseName(p: Int) = readText(PHRASE_NAME + p * 8, 8)
     fun setPhraseName(p: Int, v: String) = writeText(PHRASE_NAME + p * 8, 8, v)
     /** The part of the song that starts at a row, such as VERSE. */
@@ -25,12 +25,12 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
     abstract fun defaultInstr(type: Int): ByteArray
     fun resetInstr(i: Int, type: Int) = putInstr(i, defaultInstr(type))
     /** An instrument as bytes, as presets keep it. There, 255 stands for no table. */
-    fun instrBytes(i: Int) = bytes(INSTR + i * instrSize, instrSize).also { if (this[INSTR + i * instrSize + tableCell] == NONE) it[tableCell] = -1 }
-    fun putInstr(i: Int, b: ByteArray) {
+    open fun instrBytes(i: Int) = bytes(INSTR + i * instrSize, instrSize).also { if (this[INSTR + i * instrSize + tableCell] == NONE) it[tableCell] = -1 }
+    open fun putInstr(i: Int, b: ByteArray) {
         put(INSTR + i * instrSize, b)
         if (b[tableCell].toInt() == -1) this[INSTR + i * instrSize + tableCell] = NONE
     }
-    fun instrType(i: Int) = this[INSTR + i.coerceAtMost(INSTRS - 1) * instrSize] and 3
+    open fun instrType(i: Int) = this[INSTR + i.coerceAtMost(INSTRS - 1) * instrSize] and 3
 
     override fun blank(a: Int) = when {
         a >= SONG -> NONE
@@ -57,12 +57,15 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
     }
 
     /** Only the values of these commands are more than a byte. The command itself stands just before its value. */
-    private fun cleanValue(a: Int, v: Int) = when (letters[this[a - 1]]) { 'A' -> if (v < TABLES) v else STOP; 'G' -> if (v < GROOVES) v else 0; 'T' -> v; else -> v and 255 }
+    protected open fun cleanValue(a: Int, v: Int) = when (letters[this[a - 1]]) { 'A' -> if (v < TABLES) v else STOP; 'G' -> if (v < GROOVES) v else 0; 'T' -> v; else -> v and 255 }
 
     // ---- finding free slots -------------------------------------------------------------
 
     fun chainEmpty(c: Int) = (0 until 16).all { this[CHAIN + (c * 16 + it) * 2] == NONE }
-    fun phraseEmpty(p: Int) = (0 until 16).all {
+    /** Where phrases are, and how many cells each has there. The NES keeps more about a row in a second place. */
+    protected open val phrasePlaces = listOf(PHRASE to 64)
+
+    open fun phraseEmpty(p: Int) = (0 until 16).all {
         val a = PHRASE + (p * 16 + it) * 4
         this[a] == 0 && this[a + 1] == NONE && this[a + 2] == 0
     }
@@ -159,7 +162,7 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
     /** Phrases that have something in them and that the song doesn't play. */
     fun spare(): List<Part> {
         val used = heard().values.map { it.number }.toSet(); val out = ArrayList<Part>()
-        for (p in filled(PHRASE, 64, PHRASE_NAME)) if (p !in used && !phraseEmpty(p)) {
+        for (p in written()) if (p !in used && !phraseEmpty(p)) {
             val type = (0..15).map { this[PHRASE + (p * 16 + it) * 4 + 1] }.firstOrNull { it != NONE }?.let { instrType(it) }
             out += Part(p, (0 until channels).firstOrNull { type != null && plays(it, type) } ?: 0, -1, -1, NONE, 0)
         }
@@ -168,6 +171,11 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
 
     /** The numbers of the things in a region that anything was ever written to. */
     private fun filled(from: Int, every: Int, to: Int): Set<Int> { val s = LinkedHashSet<Int>(); each(from, to) { a, _ -> s += (a - from) / every }; return s }
+
+    private fun written(): Set<Int> = phrasePlaces.flatMap { (a, n) -> filled(a, n, a + MANY * n) }.toSortedSet()
+
+    /** Empties a phrase and takes its name away. */
+    fun clearPhrase(p: Int) { for ((a, n) in phrasePlaces) for (i in 0 until n) this[a + p * n + i] = blank(a + i); setPhraseName(p, "") }
 
     /** Where the song first plays a chain at or after [row], looking at channel [ch] first. */
     fun rowOf(chain: Int, ch: Int, row: Int): Pair<Int, Int>? {
@@ -205,7 +213,8 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
     /** Copies a phrase to a free number after its own, and gives that number. */
     fun copyPhrase(p: Int): Int {
         val to = freePhrase(p + 1); if (to < 0) return -1
-        copy(PHRASE + p * 64, PHRASE + to * 64, 64); setPhraseName(to, phraseName(p))
+        for ((a, n) in phrasePlaces) copy(a + p * n, a + to * n, n)
+        setPhraseName(to, phraseName(p))
         return to
     }
 
@@ -236,16 +245,20 @@ abstract class ChainSong(size: Int, val channels: Int, private val instrSize: In
         }
         nextChain = round(nextChain); nextPhrase = round(nextPhrase)
         for (c in filled(CHAIN, 32, PHRASE)) if (c !in chains && !chainEmpty(c)) chain(c)
-        for (p in filled(PHRASE, 64, PHRASE_NAME)) if (p !in phrases && !phraseEmpty(p)) number(phrases, p, nextPhrase++)
+        for (p in written()) if (p !in phrases && !phraseEmpty(p)) number(phrases, p, nextPhrase++)
         if (nextChain > MANY || nextPhrase > MANY) return
         // Everything is read before anything is written.
         val oldChains = chains.keys.associateWith { c -> IntArray(32) { this[CHAIN + c * 32 + it] } }
-        val oldPhrases = phrases.keys.associateWith { p -> IntArray(64) { this[PHRASE + p * 64 + it] } }
+        val oldPhrases = phrases.keys.associateWith { p -> phrasePlaces.map { (a, n) -> IntArray(n) { this[a + p * n + it] } } }
         val names = phrases.keys.associateWith { phraseName(it) }
         for (c in chains.keys) for (i in 0..31) this[CHAIN + c * 32 + i] = blank(CHAIN + i)
-        for (p in phrases.keys) { for (i in 0..63) this[PHRASE + p * 64 + i] = blank(PHRASE + i); setPhraseName(p, "") }
+        for (p in phrases.keys) clearPhrase(p)
         for ((c, v) in oldChains) for (i in 0..31) this[CHAIN + chains[c]!! * 32 + i] = if (i % 2 == 0 && v[i] != NONE) phrases[v[i]]!! else v[i]
-        for ((p, v) in oldPhrases) { for (i in 0..63) this[PHRASE + phrases[p]!! * 64 + i] = v[i]; setPhraseName(phrases[p]!!, names[p]!!) }
+        for ((p, v) in oldPhrases) {
+            val to = phrases[p]!!
+            phrasePlaces.forEachIndexed { k, (a, n) -> for (i in 0 until n) this[a + to * n + i] = v[k][i] }
+            setPhraseName(to, names[p]!!)
+        }
         for (r in 0 until rows) for (c in 0 until channels) { val a = SONG + r * channels + c; if (this[a] != NONE) this[a] = chains[this[a]]!! }
     }
 

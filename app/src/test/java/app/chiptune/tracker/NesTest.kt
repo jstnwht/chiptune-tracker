@@ -35,11 +35,14 @@ class NesTest {
     }
 
     private fun put(ch: Int, r: Int, note: String = "", i: Int = 0, vol: Int = NesSong.NONE, fx: String = "") {
-        val a = song.cell(ch, 0, r)
-        if (note != "") { song[a] = NesDemo.note(note); song[a + 1] = i }
-        song[a + 2] = vol
-        if (fx != "") { song[a + 3] = Fx.id(fx[0]); song[a + 4] = fx.drop(1).toInt(16) }
+        song[NesSong.SONG + ch] = ch; song[NesSong.CHAIN + ch * 32] = ch
+        if (note != "") { song[at(ch, r)] = NesDemo.note(note); song[at(ch, r, 1)] = i }
+        song[at(ch, r, 2)] = vol
+        if (fx != "") { song[at(ch, r, 3)] = Fx.id(fx[0]); song[at(ch, r, 4)] = fx.drop(1).toInt(16) }
     }
+
+    /** A column of a phrase row: note, instrument, volume, and two commands with their values. */
+    private fun at(phrase: Int, r: Int, k: Int = 0) = when (k) { 0, 1 -> NesSong.phrase(phrase, r) + k; 3, 4 -> NesSong.phrase(phrase, r) + k - 1; 2 -> NesSong.more(phrase, r); else -> NesSong.more(phrase, r) + k - 4 }
 
     /** An instrument that just holds its note. */
     private fun plain(i: Int = 0, duty: Int = 2) { song.setMacro(i, NesSong.VOLUME, listOf(15), 0); song.setMacro(i, NesSong.DUTY, listOf(duty)) }
@@ -94,15 +97,15 @@ class NesTest {
     @Test fun effects() {
         plain()
         song[NesSong.SPEED] = 6
-        fun shown(at: Double) = run { engine.stop(); play(.01); engine.playFrame(0); play(at); engine.voices[0].shown }
-        put(0, 0, "C3"); put(0, 4, "C4", fx = "308"); song[song.cell(0, 0, 4) + 1] = NesSong.NONE
+        fun shown(at: Double) = run { engine.stop(); play(.01); engine.playSong(0); play(at); engine.voices[0].shown }
+        put(0, 0, "C3"); put(0, 4, "C4", fx = "308"); song[at(0, 4, 1)] = NesSong.NONE
         val from = NesDemo.note("C3")
         assertEquals(from, shown(.39)); assertTrue(shown(.55) in from + 1 until from + 12); assertEquals(from + 12, shown(1.5))
-        put(0, 4); song[song.cell(0, 0, 4)] = 0; song[song.cell(0, 0, 4) + 1] = NesSong.NONE; song[song.cell(0, 0, 4) + 3] = 0
+        put(0, 4); song[at(0, 4)] = 0; song[at(0, 4, 1)] = NesSong.NONE; song[at(0, 4, 3)] = 0
         // The same with the Game Boy's L: it arrives after that many ticks.
-        put(0, 4, "C4", fx = "L0C"); song[song.cell(0, 0, 4) + 1] = NesSong.NONE
+        put(0, 4, "C4", fx = "L0C"); song[at(0, 4, 1)] = NesSong.NONE
         assertTrue(shown(.5) in from + 1 until from + 12); assertEquals(from + 12, shown(.63))
-        put(0, 4); song[song.cell(0, 0, 4)] = 0; song[song.cell(0, 0, 4) + 1] = NesSong.NONE; song[song.cell(0, 0, 4) + 3] = 0
+        put(0, 4); song[at(0, 4)] = 0; song[at(0, 4, 1)] = NesSong.NONE; song[at(0, 4, 3)] = 0
         fun loud() = (engine.voices[0].loud * 15).roundToInt()
         put(0, 0, "C3", fx = "137"); assertEquals(from + 7, shown(1.0))
         put(0, 0, "C3", fx = "237"); assertEquals(from - 7, shown(1.0))
@@ -120,7 +123,7 @@ class NesTest {
         put(0, 0, "C3", fx = "RE4"); shown(.04); assertEquals(15, loud()); play(.07); assertTrue(loud() in 11..13)
         put(0, 0, "C3", fx = "B00"); shown(.1); assertEquals(0, loud()); put(0, 0, "C3", fx = "BF0"); shown(.1); assertEquals(15, loud())
         put(0, 0, "C3", fx = "S2C"); assertTrue(shown(.3) > from); put(0, 0, "C3", fx = "S22"); shown(.5); assertEquals(0, loud()) // too low for the chip
-        put(0, 0, "C3", fx = "P08"); song[song.cell(0, 0, 0) + 5] = Fx.id('Z'); song[song.cell(0, 0, 0) + 6] = 0x07; assertTrue(shown(.3) > from)
+        put(0, 0, "C3", fx = "P08"); song[at(0, 0, 5)] = Fx.id('Z'); song[at(0, 0, 6)] = 0x07; assertTrue(shown(.3) > from)
     }
 
     /** Letters that both trackers have mean the same in both. */
@@ -128,65 +131,78 @@ class NesTest {
         for (i in 1..Fx.SHARED) assertTrue(Cmd.id(Fx.LETTERS[i]) > 0)
         for (i in Fx.SHARED + 1 until Fx.LETTERS.length) assertEquals(-1, Cmd.id(Fx.LETTERS[i]))
         assertEquals(Fx.LETTERS.length, Fx.HELP.size); assertEquals(Fx.LETTERS.length, Fx.LETTERS.toSet().size)
-        for (h in NesTracker.HELP) { assertTrue(h[0], h[0].length <= 18 && h.size <= 18); for (l in h.drop(1)) assertTrue(l, l.removePrefix("!").length <= 22) }
+        for (h in NesTracker.HELP) { assertTrue(h[0], h[0].length <= 18 && h.size <= 18); for (l in h.drop(1)) assertTrue(l, l.length <= if (l[0] == '!') 23 else 21) }
     }
 
     @Test fun commandsEndWhereTheyShould() {
         plain(); val from = NesDemo.note("C3")
-        fun from(at: Double) { engine.stop(); play(.01); engine.playFrame(0); play(at) }
+        fun from(at: Double) { engine.stop(); play(.01); engine.playSong(0); play(at) }
         // These are for one note. The next one starts on its own pitch, at its own volume.
         for (c in listOf("107", "P10", "C37", "E13", "S2C", "V4F")) {
-            put(0, 0, "C3", fx = c); put(0, 4, "C5"); song[song.cell(0, 0, 4) + 1] = NesSong.NONE
+            put(0, 0, "C3", fx = c); put(0, 4, "C5"); song[at(0, 4, 1)] = NesSong.NONE
             from(.43); for (k in 0..3) { play(1 / 60.0); assertEquals(c, from + 24, engine.voices[0].shown); assertEquals(c, 1f, engine.voices[0].loud) }
         }
         // A cut that comes later than the next note doesn't cut that one.
         put(0, 0, "C3", fx = "K20"); from(1.0); assertTrue(engine.voices[0].loud > .9f)
         // W takes the place of the instrument's own width.
         fun high(): Double { from(.02); val x = play(.3); val mid = (x.max() + x.min()) / 2; return x.count { it > mid } / x.size.toDouble() }
-        put(0, 0, "C2"); song[song.cell(0, 0, 0) + 3] = 0; assertEquals(.5, high(), .03)
+        put(0, 0, "C2"); song[at(0, 0, 3)] = 0; assertEquals(.5, high(), .03)
         put(0, 0, "C2", fx = "W01"); assertEquals(.25, high(), .03)
         // Pitch bends move the noise as well.
         put(3, 0, "C0", fx = "P01"); from(.09); assertTrue(engine.voices[3].shown > 3)
     }
 
-    @Test fun jumpsStopsAndSongEnd() {
-        plain(); song[NesSong.ROWS] = 8; song[NesSong.FRAMES] = 3
-        for (f in 0..2) song[song.order(f, 0)] = f
+    /** Chains, hops and stops work as on the other systems. J takes all channels along. */
+    @Test fun chainsHopsJumpsAndTheEnd() {
+        plain()
+        for (row in 0..2) for (c in 0..1) { song[NesSong.SONG + row * 8 + c] = row * 2 + c; for (k in 0..1) song[NesSong.CHAIN + ((row * 2 + c) * 16 + k) * 2] = row * 4 + c * 2 + k }
         fun seconds() = NesEngine.export(song, 48000) { _, _ -> } / 48000.0 - .25
-        assertEquals(24 * .1, seconds(), .02)
-        song[song.cell(0, 0, 3) + 3] = Fx.id('H'); song[song.cell(0, 0, 3) + 4] = 4  // after 4 rows, to row 4 of the next
-        assertEquals((4 + 4 + 8) * .1, seconds(), .02)
-        song[song.cell(0, 1, 7) + 3] = Fx.id('H'); song[song.cell(0, 1, 7) + 4] = 0xFF
-        assertEquals((4 + 4) * .1, seconds(), .02)
-        song[song.cell(0, 1, 7) + 3] = 0; song[song.cell(0, 0, 3) + 3] = Fx.id('J'); song[song.cell(0, 0, 3) + 4] = 200 // past the end
-        assertEquals(4 * .1, seconds(), .02)
+        fun fx(p: Int, r: Int, k: Int, c: Char, v: Int) { song[at(p, r, 3 + k * 2)] = Fx.id(c); song[at(p, r, 4 + k * 2)] = v }
+        assertEquals(96 * .1, seconds(), .02)
+        // Both channels hop from row 4 to row 8 of their next phrase. The hop takes no time.
+        fx(0, 4, 0, 'H', 8); fx(2, 4, 1, 'H', 8)
+        assertEquals((4 + 8 + 64) * .1, seconds(), .02)
+        fx(6, 0, 0, 'H', 0xFF); fx(4, 0, 0, 'H', 0xFF); assertEquals(1.2, seconds(), .02)
+        fx(6, 0, 0, '-', 0); fx(4, 0, 0, '-', 0); fx(6, 3, 1, 'J', 2); assertEquals((12 + 4 + 32) * .1, seconds(), .02)
+        fx(6, 3, 1, 'J', 200); assertEquals(1.6, seconds(), .02) // nothing there, so the song starts again
+        // A chain moves its phrases up and down, but not noise and samples. So does the whole song.
+        song[at(0, 0)] = 40; song[at(0, 0, 1)] = 0; song[NesSong.CHAIN + 1] = 5
+        engine.playSong(0); play(.05); assertEquals(45, engine.voices[0].shown); engine.stop(); play(.01)
+        song[NesSong.TRANSPOSE] = 0xFE; engine.playChain(0, 0); play(.05); assertEquals(43, engine.voices[0].shown); engine.stop(); play(.01)
+        engine.playPhrase(0, 0); play(.05); assertEquals(38, engine.voices[0].shown); engine.stop(); play(.01)
+        engine.playChain(3, 0); play(.05); assertEquals(8, engine.voices[3].shown)
+    }
+
+    /** Songs in frames and patterns still open, and sound the same. The file and its sound are from the app as it was then. */
+    @Test fun songsMadeOfFramesSoundTheSame() {
+        assertTrue(t.openBytes(javaClass.getResourceAsStream("/frames-nes.chip")!!.readBytes()))
+        fun sound() = java.io.ByteArrayOutputStream().also { o -> NesEngine.export(song, 22050) { b, n -> for (i in 0 until n * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray().contentHashCode()
+        assertEquals(1519982311, sound())
+        assertEquals("FRAMES", song.name); assertEquals(3, song.length()); assertEquals("VERSE", song.rowName(1)); assertEquals("TUNE", song.parts(0).first { it.row == 1 }.let { song.phraseName(it.number) })
+        assertEquals(List(3) { 2 }, (0..2).map { song.steps(song[NesSong.SONG + it * 8]).size }) // 20, 20 and 24 rows
+        assertEquals(40, song[NesSong.phrase(song.spare()[0].number)]) // what no frame played is still there
+        val again = NesSong(); assertTrue(again.fromBytes(song.toBytes())); assertTrue(again.same(song.moment()))
+        song.sortNumbers(); assertEquals(1519982311, sound())
     }
 
     /** Notes on the extra channels are still there after switching off, saving and opening again. */
     @Test fun vrc6NotesSurviveBeingSwitchedOffAndSaved() {
         NesDemo.fill(song)
-        assertEquals(5, song.channels)
+        assertEquals(5, song.active)
         fun flip() { t.goTo(NesTracker.Page.PROJECT); repeat(3) { tap(Btn.DOWN) }; tap(Btn.A); repeat(3) { tap(Btn.UP) } }
-        flip(); assertEquals(8, song.channels)
-        t.goTo(NesTracker.Page.PATTERN); tap(Btn.B, Btn.LEFT); repeat(7) { tap(Btn.B, Btn.RIGHT) }; assertEquals(7, t.ch)
-        song[song.cell(7, 63, 63)] = 55 // also in a pattern that no frame uses
-        val with = song.moment(); val loud = NesEngine(song, 48000).let { it.playSong(1); val b = ShortArray(96000); it.render(b, 48000); b }
-        flip(); assertEquals(5, song.channels)
+        flip(); assertEquals(8, song.active)
+        t.goTo(NesTracker.Page.SONG); repeat(8) { tap(Btn.RIGHT) }; assertEquals(7, t.ch); t.goTo(NesTracker.Page.CHAIN); t.goTo(NesTracker.Page.PHRASE)
+        song[at(3000, 15)] = 55 // also in a phrase that is in no chain
+        fun sound(s: NesSong) = ShortArray(96000).also { b -> NesEngine(s, 48000).let { it.playSong(1); it.render(b, 48000) } }
+        val with = sound(song)
+        flip(); assertEquals(5, song.active); assertEquals(4, t.ch)
         // Working on the song while it is off leaves the hidden notes alone.
-        t.goTo(NesTracker.Page.FRAME); repeat(5 - t.ch + 2) { tap(Btn.DOWN) }; tap(Btn.A); tap(Btn.DOWN); tap(Btn.A)
+        t.goTo(NesTracker.Page.SONG); repeat(20) { tap(Btn.DOWN) }; tap(Btn.A); quick(Btn.A); t.goTo(NesTracker.Page.PHRASE); tap(Btn.A)
         val file = song.toBytes()
-        val other = NesSong(); val e = NesEngine(other, 48000); val again = NesTracker(other, e, FakeHost())
-        assertTrue(again.openBytes(file)); assertEquals(5, other.channels)
+        val other = NesSong(); val again = NesTracker(other, NesEngine(other, 48000), FakeHost())
+        assertTrue(again.openBytes(file)); assertEquals(5, other.active); assertFalse(with.contentEquals(sound(other)))
         other[NesSong.VRC6] = 1
-        assertEquals(8, other.channels)
-        val before = NesSong().also { it.back(with) }; val size = NesSong.MAX_ROWS * NesSong.CELL
-        for (c in 5..7) for (p in 0 until 80) if (!before.patternEmpty(c, p)) other.cell(c, p, 0).let {
-            assertArrayEquals(before.cells(it, it + size), other.cells(it, it + size))
-        }
-        for (f in 0 until other.frames) for (c in 5..7) assertEquals(before[song.order(f, c)], other[song.order(f, c)])
-        val b = ShortArray(96000); e.playSong(1); e.render(b, 48000); assertArrayEquals(loud, b)
-        other[NesSong.VRC6] = 0; val off = ShortArray(96000); val e2 = NesEngine(other, 48000); e2.playSong(1); e2.render(off, 48000)
-        assertFalse(loud.contentEquals(off))
+        assertEquals(8, other.active); assertEquals(55, other[at(3000, 15)]); assertArrayEquals(with, sound(other))
     }
 
     @Test fun aFileIsForOneSystem() {
@@ -196,22 +212,44 @@ class NesTest {
         assertFalse(Song().fromBytes(nes)); assertFalse(song.fromBytes(gb)); assertFalse(song.fromBytes(nes.copyOf(500))); assertTrue(song.same(was))
     }
 
+    /** The same presses as in the other trackers. */
     @Test fun writeASongWithTheButtons() {
-        NesSounds.starters(song); t.goTo(NesTracker.Page.PATTERN)
-        tap(Btn.A); assertEquals(37, song[song.cell(0, 0, 0)]); assertEquals(0, song[song.cell(0, 0, 0) + 1])
-        tap(Btn.A, Btn.UP); assertEquals(49, song[song.cell(0, 0, 0)]); tap(Btn.A, Btn.LEFT); assertEquals(48, song[song.cell(0, 0, 0)])
-        repeat(4) { tap(Btn.DOWN) }; tap(Btn.A); quick(Btn.A); assertEquals(NesSong.CUT, song[song.cell(0, 0, 4)]); quick(Btn.A); assertEquals(NesSong.RELEASE, song[song.cell(0, 0, 4)])
-        repeat(3) { tap(Btn.RIGHT) }; tap(Btn.A); assertEquals(Fx.id('C'), song[song.cell(0, 0, 4) + 3]); tap(Btn.A, Btn.RIGHT); assertEquals(Fx.id('D'), song[song.cell(0, 0, 4) + 3])
-        tap(Btn.RIGHT); val was = song[song.cell(0, 0, 4) + 4]; tap(Btn.A, Btn.UP); if (was != 0) song[song.cell(0, 0, 4) + 4] = 16; assertEquals(16, song[song.cell(0, 0, 4) + 4])
-        tap(Btn.B, Btn.A); assertEquals(0, song[song.cell(0, 0, 4) + 4]); t.undo(); assertEquals(16, song[song.cell(0, 0, 4) + 4])
-        // Copy the whole channel to the next one
-        repeat(4) { tap(Btn.LEFT) }; tap(Btn.SELECT, Btn.B); t.press(Btn.SELECT); tap(Btn.B); tap(Btn.B); t.release(Btn.SELECT)
-        t.releaseAll()
-        tap(Btn.B); tap(Btn.B, Btn.RIGHT); tap(Btn.SELECT, Btn.A)
-        // Frames: past the last row comes the next frame
-        t.goTo(NesTracker.Page.FRAME); repeat(5 - t.ch) { tap(Btn.DOWN) }; tap(Btn.A)
-        assertEquals(2, song.frames); assertEquals(1, t.frame); assertNotEquals(song[song.order(0, 0)], song[song.order(1, 0)])
-        t.goTo(NesTracker.Page.PATTERN); tap(Btn.UP); assertEquals(0, t.frame); assertEquals(63, t.row); tap(Btn.DOWN); assertEquals(1, t.frame); assertEquals(0, t.row)
+        NesSounds.starters(song)
+        tap(Btn.A); quick(Btn.A); val chain = song[NesSong.SONG]; assertNotEquals(NesSong.NONE, chain)
+        t.goTo(NesTracker.Page.CHAIN); tap(Btn.A); quick(Btn.A); val p = song[NesSong.CHAIN + chain * 32]; assertNotEquals(NesSong.NONE, p)
+        t.goTo(NesTracker.Page.PHRASE)
+        tap(Btn.A); assertEquals(37, song[at(p, 0)]); assertEquals(0, song[at(p, 0, 1)])
+        tap(Btn.A, Btn.UP); assertEquals(49, song[at(p, 0)]); tap(Btn.A, Btn.LEFT); assertEquals(48, song[at(p, 0)])
+        repeat(4) { tap(Btn.DOWN) }; tap(Btn.A); quick(Btn.A); assertEquals(NesSong.CUT, song[at(p, 4)]); quick(Btn.A); assertEquals(NesSong.RELEASE, song[at(p, 4)])
+        repeat(2) { tap(Btn.RIGHT) }; tap(Btn.A); assertEquals(15, song[at(p, 4, 2)]); tap(Btn.A, Btn.DOWN); assertEquals(11, song[at(p, 4, 2)])
+        for (k in intArrayOf(3, 5)) {
+            tap(Btn.RIGHT); tap(Btn.A); val was = song[at(p, 4, k)]; assertTrue(was > 0); tap(Btn.A, Btn.RIGHT); assertEquals(was + 1, song[at(p, 4, k)])
+            tap(Btn.RIGHT); val v = song[at(p, 4, k + 1)]; tap(Btn.A, Btn.UP); assertEquals(v + 16, song[at(p, 4, k + 1)])
+        }
+        tap(Btn.LEFT); tap(Btn.B, Btn.A); assertEquals(0, song[at(p, 4, 5)]); assertEquals(0, song[at(p, 4, 6)]); t.undo(); assertNotEquals(0, song[at(p, 4, 5)])
+        // A note goes with its instrument and volume, and comes back elsewhere.
+        repeat(5) { tap(Btn.LEFT) }; tap(Btn.B, Btn.A); assertEquals(NesSong.NONE, song[at(p, 4, 2)]); tap(Btn.DOWN); tap(Btn.SELECT, Btn.A); assertEquals(NesSong.RELEASE, song[at(p, 5)]); assertEquals(11, song[at(p, 5, 2)])
+        // A second phrase, and the way there and back past the last row
+        t.goTo(NesTracker.Page.PHRASE); t.tap(140, 155); val q = song[NesSong.CHAIN + chain * 32 + 2]; assertNotEquals(p, q)
+        tap(Btn.A); assertEquals(48, song[at(q, 0)]); tap(Btn.UP); tap(Btn.A); assertEquals(48, song[at(p, 15)])
+        // The whole phrase, copied
+        tap(Btn.SELECT, Btn.B); t.press(Btn.SELECT); quick(Btn.B); quick(Btn.B); t.releaseAll(); tap(Btn.B); tap(Btn.B, Btn.DOWN); repeat(15) { tap(Btn.UP) }
+        t.goTo(NesTracker.Page.CHAIN); t.goTo(NesTracker.Page.PHRASE)
+        // A second instrument
+        tap(Btn.RIGHT); val i = song[at(p, 0, 1)].let { if (it == NesSong.NONE) 0 else it }
+        t.goTo(NesTracker.Page.SONG); tap(Btn.START); engine.render(ShortArray(960), 480); assertEquals(Engine.Mode.SONG, engine.mode); tap(Btn.START); engine.render(ShortArray(960), 480); assertFalse(engine.playing); assertEquals(0, i)
+        for ((page, mode) in listOf(NesTracker.Page.CHAIN to Engine.Mode.CHAIN, NesTracker.Page.PHRASE to Engine.Mode.PHRASE)) { t.goTo(page); tap(Btn.START); engine.render(ShortArray(960), 480); assertEquals(mode, engine.mode); tap(Btn.START); engine.render(ShortArray(960), 480) }
+    }
+
+    @Test fun blocksAndNewInstruments() {
+        NesDemo.fill(song); t.goTo(NesTracker.Page.CHAIN); t.goTo(NesTracker.Page.PHRASE)
+        val a = song[NesSong.CHAIN + song[NesSong.SONG] * 32]; fun row(p: Int, r: Int) = (0..6).map { song[at(p, r, it)] }
+        song[at(a, 3, 5)] = 4; song[at(a, 3, 6)] = 9; song[at(a, 3)] = 30; val was = (0..15).map { row(a, it) }
+        t.press(Btn.SELECT); repeat(3) { quick(Btn.B) }; t.release(Btn.SELECT); tap(Btn.B)
+        t.tap(140, 155); val b = song[NesSong.CHAIN + song[NesSong.SONG] * 32 + 2]; assertTrue(song.phraseEmpty(b))
+        tap(Btn.SELECT, Btn.A); assertEquals(was, (0..15).map { row(b, it) })
+        t.tap(140, 165); val c = song[NesSong.CHAIN + song[NesSong.SONG] * 32 + 2]; assertNotEquals(b, c); assertEquals(was, (0..15).map { row(c, it) })
+        repeat(3) { tap(Btn.DOWN) }; tap(Btn.RIGHT); tap(Btn.A); quick(Btn.A); val i = song[at(c, 3, 1)]; assertTrue(i > 8); assertTrue(song.instrName(i).isEmpty())
     }
 
     @Test fun drawAnInstrument() {
@@ -264,7 +302,7 @@ class NesTest {
             t.releaseAll()
             engine.render(b, 480)
             if (k % 5 == 0) t.draw(p)
-            assertTrue(song.frames in 1..NesSong.MAX_FRAMES && song.rows in 1..NesSong.MAX_ROWS && t.row < song.rows && t.frame < song.frames && t.ch < song.channels)
+            assertTrue(t.ch < song.active)
         }
         val s = NesSong(); assertTrue(s.fromBytes(song.toBytes())); assertTrue(s.same(song.moment()))
     }

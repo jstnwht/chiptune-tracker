@@ -524,8 +524,7 @@ class GenTracker(val song: GenSong, private val engine: GenEngine, private val h
     private fun clearSpare() {
         val q = list.here ?: return
         if (!list.onSpare) return say("IN USE, IT STAYS")
-        for (i in 0 until 64) song[S.PHRASE + q.number * 64 + i] = if (i % 4 == 1) NONE else 0
-        song.setPhraseName(q.number, "")
+        song.clearPhrase(q.number)
         list.open(list.ch); say("${Values.number(q.number)} IS EMPTY NOW")
     }
 

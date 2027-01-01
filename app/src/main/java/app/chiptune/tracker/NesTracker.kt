@@ -1,16 +1,19 @@
 package app.chiptune.tracker
 
 import app.chiptune.tracker.NesSong.Companion.NONE
+import app.chiptune.tracker.Tracker.Cell
+import app.chiptune.tracker.Tracker.Kind
+import app.chiptune.tracker.NesSong.Companion as S
 
 /**
- * All behavior and drawing of the NES tracker, free of Android code. It looks like the Game Boy style tracker and its
- * buttons do the same. SONG shows four channels at a time and scrolls right to the others.
+ * All behavior and drawing of the NES tracker, free of Android code. SONG, CHAIN and PHRASE are those of [Tracker], for eight
+ * channels and with a volume and a second command on every row. The other screens are the NES's own.
  */
 class NesTracker(val song: NesSong, private val engine: NesEngine, private val host: Host) : Deck {
-    /** Laid out like the Game Boy style tracker's screens: two rows of five. */
+    /** Laid out like the other trackers' screens: two rows of five. */
     enum class Page(val tab: String) {
         PROJECT("PROJ"), FILES("FILE"), MIXER("MIXR"), SOUNDS("SNDS"), HELP("HELP"),
-        SONG("SONG"), FRAME("FRAM"), PATTERN("PATT"), INSTR("INST"), DRAW("DRAW"),
+        SONG("SONG"), CHAIN("CHAN"), PHRASE("PHRS"), INSTR("INST"), DRAW("DRAW"),
         LIST("")
     }
 
@@ -38,23 +41,23 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     var page = Page.SONG; private set
     private val held = java.util.EnumSet.noneOf(Btn::class.java)
 
-    // The cursor in the song. A channel has seven columns: note, instrument, volume, and two commands with their values.
-    var frame = 0; private set
-    var row = 0; private set
     var ch = 0; private set
-    var col = 0; private set
+    private var songRow = 0
+    private var songTop = 0
+    private var left = 0 // the first channel that SONG shows
+    private var chain = 0
+    private var phrase = 0
     var instr = 0; private set
     private var macro = 0
     private var stepAt = 0
-    private var songTop = 0
     private val curRow = IntArray(Page.entries.size)
     private val curCol = IntArray(Page.entries.size)
     private var listTop = 0
     private var helpPage = 0
 
-    /** Whether the pattern screen moves along with the song. Moving the cursor ends that. */
-    private var follow = false
-
+    // The values that A puts into an empty spot.
+    private var lastChain = 0
+    private var lastPhrase = 0
     private val lastNote = intArrayOf(37, 37, 37, 9, 1, 37, 37, 25)
     private val lastInstr = IntArray(8)
     private var lastVol = 15
@@ -63,10 +66,11 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     private var insertAt = -1
     private var insertTime = 0L
+    private var swapFrom = -1 // the instrument that a second A replaces, if it was there before the first A
     private var previewing = -1
 
-    private var markRow = -1; private var markCol = 0; private var markStage = 0
-    private var clip: List<List<Pair<Int, Int>>> = emptyList() // for each row, what kind of column and its value
+    private var markRow = -1; private var markCol = 0; private var markCh = 0; private var markStage = 0
+    private var clip: List<List<Pair<Kind, Int>>> = emptyList()
 
     private var before: Cells.Moment? = null
     private val undo = ArrayDeque<Cells.Moment>()
@@ -107,6 +111,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             }
             Btn.A -> if (!repeat) when {
                 page == Page.LIST -> if (bb) clearSpare() else if (!sel) openPart()
+                sel && markRow >= 0 -> { markRow = -1; cloneUnderCursor() }
                 sel -> paste()
                 bb -> cut()
                 else -> { markRow = -1; activate() }
@@ -115,8 +120,8 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 page == Page.LIST -> if (a) clearSpare()
                 sel -> mark()
                 a -> cut()
-                markRow >= 0 -> { copy(); say("COPIED") }
-                page == Page.HELP -> goTo(Page.PATTERN)
+                markRow >= 0 -> { copy(); markRow = -1; say("COPIED") }
+                page == Page.HELP -> goTo(Page.PHRASE)
             }
             Btn.START -> if (!repeat) startStop(sel)
             Btn.SELECT -> {}
@@ -160,98 +165,158 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         say(what)
     }
 
-    /** After the song changed as a whole, the cursor may stand on a row or frame that is gone. */
+    /** After the song changed as a whole, the cursor may stand on something that is gone. */
     private fun stayInside() {
         markRow = -1
-        frame = frame.coerceAtMost(song.frames - 1); row = row.coerceAtMost(song.rows - 1)
-        ch = ch.coerceAtMost(song.channels - 1)
+        if (ch >= song.active) {
+            ch = song.active - 1
+            chain = song[songAt()].let { if (it == NONE) 0 else it }
+            curRow[Page.CHAIN.ordinal] = 0
+            phrase = song[chainAt(0)].let { if (it == NONE) 0 else it }
+        }
+        showChannel()
         scroll()
     }
 
     private fun startStop(wholeSong: Boolean) {
         if (engine.playing) return engine.stop()
         markRow = -1
-        if (page == Page.LIST) return list.here?.let { if (it.row >= 0) { follow = false; engine.playFrame(it.row) } } ?: Unit
-        if (!wholeSong && (page == Page.PATTERN || page == Page.INSTR || page == Page.SOUNDS || page == Page.DRAW)) { follow = false; engine.playFrame(frame) }
-        else { follow = true; engine.playSong(frame) }
+        when {
+            page == Page.LIST -> list.here?.let { engine.playPhrase(it.ch, it.number) }
+            wholeSong || page == Page.SONG || page == Page.PROJECT || page == Page.FILES || page == Page.MIXER -> {
+                if ((0 until song.active).all { song[S.SONG + songRow * 8 + it] == NONE }) say("NOTHING ON THIS ROW")
+                engine.playSong(songRow)
+            }
+            page == Page.CHAIN -> {
+                if (song[chainAt(0)] == NONE) say("EMPTY CHAIN")
+                engine.playChain(ch, chain)
+            }
+            else -> engine.playPhrase(ch, phrase)
+        }
     }
 
-    // ================================ screens ============================================
+    // ================================ organizing phrases ================================
 
-    // ================================ organizing patterns ===============================
-
-    private val list = PhraseList(object : PhraseList.Source {
-        override val channelNames get() = NesSong.CHANNELS.copyOf(song.channels).requireNoNulls()
-        override val title = "PATTERNS"
-        override val rowWord = "FRAME"
-        override fun parts(ch: Int) = song.parts(ch)
-        override fun spare() = (0 until song.channels).flatMap { song.spare(it) }
-        override fun partName(row: Int) = song.partName(row)
-        override fun nameOf(p: Part) = song.patternName(p.ch, p.number).ifEmpty { if (p.row < 0) NesSong.CHANNELS[p.ch] else "" }
-        // The picture has 16 steps for the whole pattern, however long it is.
-        override fun notes(p: Part) = IntArray(16) { i ->
-            (song.rows * i / 16 until maxOf(song.rows * (i + 1) / 16, song.rows * i / 16 + 1)).map { song[song.cell(p.ch, p.number, it)] }.firstOrNull { it in 1..NesSong.NOTES } ?: 0
-        }
-        override fun sounding(p: Part) = engine.playing && pattern(p.ch, engine.frame.coerceIn(0, song.frames - 1)) == p.number
+    private val phrases = ChainPhrases(song, S.CHANNELS) { p -> engine.playing && engine.voices.any { it.playing && it.phrase == p.number && it.ch == p.ch } }
+    private val list = PhraseList(object : PhraseList.Source by phrases {
+        override val channelNames get() = S.CHANNELS.copyOfRange(0, song.active)
+        override fun notes(p: Part) = phrases.notes(p).also { for (i in it.indices) if (it[i] > S.NOTES) it[i] = 0 }
     })
 
-    /** The buttons at the lower right of SONG and PATT. */
-    private val hasButtons get() = page == Page.SONG || page == Page.PATTERN
+    /** The buttons at the lower right of SONG, CHAIN and PHRASE. */
+    private val hasButtons get() = page == Page.SONG || page == Page.CHAIN || page == Page.PHRASE
 
     private fun button(i: Int) {
         if (i == 2) return goTo(Page.LIST)
-        follow = false; quiet()
-        change {
-            val was = pattern()
-            val p = if (i == 0) song.freePattern(ch, was + 1) else song.copyPattern(ch, was)
-            if (p < 0) say("NONE LEFT") else {
-                song[song.order(frame, ch)] = p
-                say(if (i == 0) "NEW PATTERN ${Values.number(p)}" else "${Values.number(p)} IS A COPY OF ${Values.number(was)}")
-            }
+        quiet()
+        change { if (i == 0) addNew() else copyHere() }
+    }
+
+    private fun songAt(r: Int = songRow) = S.SONG + r * 8 + ch
+    private fun chainAt(r: Int) = S.CHAIN + (chain * 16 + r) * 2
+
+    /** NEW: a chain with a phrase in it on SONG, and a phrase after the one here on CHAIN and PHRASE. */
+    private fun addNew() {
+        if (page == Page.SONG) {
+            var r = songRow
+            while (r < ChainSong.MANY - 1 && song[songAt(r)] != NONE) r++
+            if (song[songAt(r)] != NONE) return say("NO ROOM")
+            val c = song.newChain(r, ch); if (c < 0) return say("NONE LEFT")
+            songRow = r; scroll(); chain = c; phraseOfChain(0)
+            lastChain = chain; lastPhrase = phrase
+            return say("CHAIN ${Values.number(c)}, PHRASE ${Values.number(phrase)}")
         }
+        val here = curRow[Page.CHAIN.ordinal]
+        if (page == Page.PHRASE && song[chainAt(here)] != phrase) {
+            val p = song.freePhrase(phrase + 1); if (p < 0) return say("NONE LEFT")
+            phrase = p; lastPhrase = p
+            return say("${Values.number(p)} IS IN NO CHAIN YET")
+        }
+        val at = song.newPhrase(chain, if (song[chainAt(here)] == NONE) here else here + 1)
+        if (at < 0) return say(if (song.steps(chain).size == 16) "THE CHAIN IS FULL" else "NONE LEFT")
+        phraseOfChain(at); lastPhrase = phrase; curRow[Page.PHRASE.ordinal] = 0
+        say("NEW PHRASE ${Values.number(phrase)}")
+    }
+
+    /** COPY: what is here becomes one of its own, so that changing it changes nothing else. */
+    private fun copyHere() {
+        if (page == Page.SONG) {
+            val c = song[songAt()]; if (c == NONE) return say("NO CHAIN HERE")
+            val to = song.copyChain(c); if (to < 0) return say("NONE LEFT")
+            song[songAt()] = to; chain = to; lastChain = to
+            return say("${Values.number(to)} IS A COPY OF ${Values.number(c)}")
+        }
+        val a = chainAt(curRow[Page.CHAIN.ordinal])
+        val p = if (page == Page.CHAIN) song[a] else phrase
+        if (p == NONE) return say("NO PHRASE HERE")
+        val to = song.copyPhrase(p); if (to < 0) return say("NONE LEFT")
+        val inChain = song[a] == p
+        if (inChain) song[a] = to
+        phrase = to; lastPhrase = to
+        say(if (inChain) "${Values.number(to)} IS A COPY OF ${Values.number(p)}" else "${Values.number(to)} IS IN NO CHAIN YET")
     }
 
     /** Opens what the list's cursor is on, where the song plays it. */
     private fun openPart() {
         val q = list.here ?: return
-        if (q.row < 0) return say("PASTE IT IN A FRAME").also { takeNumber() }
-        follow = false
-        ch = q.ch; frame = q.row; row = 0
-        goTo(Page.PATTERN)
+        ch = q.ch; showChannel(); phrase = q.number; lastPhrase = phrase
+        if (q.row >= 0) { songRow = q.row; chain = q.chain; curRow[Page.CHAIN.ordinal] = q.step; scroll() }
+        curRow[Page.PHRASE.ordinal] = 0
+        goTo(Page.PHRASE)
     }
 
     private fun takeNumber() {
         val q = list.here ?: return
-        taken = q.number; takenFrom = q.ch
-        say("${Values.number(q.number)}: PASTE ON SONG")
+        clip = listOf(listOf(Kind.PHRASE to q.number)); lastPhrase = q.number
+        say("${Values.number(q.number)}: PASTE IN CHAIN")
     }
-    private var taken = -1; private var takenFrom = 0
 
     private fun clearSpare() {
         val q = list.here ?: return
         if (!list.onSpare) return say("IN USE, IT STAYS")
-        for (r in 0 until NesSong.MAX_ROWS) for (k in 0 until COLS) song[song.cell(q.ch, q.number, r) + k] = emptyValue(k)
-        song.setPatternName(q.ch, q.number, "")
+        song.clearPhrase(q.number)
         list.open(list.ch); say("${Values.number(q.number)} IS EMPTY NOW")
     }
 
-    private fun sortNumbers() { engine.stop(); change { song.sortNumbers() }; say("NUMBERS ARE IN ORDER") }
-
-    private fun nameIt() {
-        val c = ch; val f = frame; val p = pattern()
-        if (page == Page.PATTERN) host.askText("Name of pattern ${Values.number(p)}", song.patternName(c, p), 8) { n -> change { song.setPatternName(c, p, n.trim()) } }
-        else host.askText("Name of the part from frame ${Values.number(f)}", song.frameName(f), 8) { n -> change { song.setFrameName(f, n.trim()) } }
+    private fun sortNumbers() {
+        engine.stop()
+        song.sortNumbers()
+        chain = song[songAt()].let { if (it == NONE) 0 else it }
+        phrase = song[S.CHAIN + chain * 32].let { if (it == NONE) 0 else it }
+        curRow[Page.CHAIN.ordinal] = 0; lastChain = chain; lastPhrase = phrase
+        say("NUMBERS ARE IN ORDER")
     }
 
-    private val uses get() = song.uses(ch, pattern())
+    private fun nameIt() {
+        if (page == Page.PHRASE) phrase.let { p -> host.askText("Name of phrase ${Values.number(p)}", song.phraseName(p), 8) { n -> change { song.setPhraseName(p, n.trim()) } } }
+        else songRow.let { r -> host.askText("Name of the part from row ${Values.number(r)}", song.rowName(r), 8) { n -> change { song.setRowName(r, n.trim()) } } }
+    }
+
+    // Where the open chain or phrase stands in the song, looked up a few times a second.
+    private var placeOf = -1; private var placeTime = 0L; private var place = ""; private var uses = 0
+
+    private fun look() {
+        val key = chain * 100000 + phrase * 8 + songRow * 3 + ch + page.ordinal * 7
+        if (key == placeOf && clock() - placeTime in 0..400) return
+        placeOf = key; placeTime = clock()
+        if (page == Page.SONG) {
+            uses = song[songAt()].let { if (it == NONE) 0 else song.chainUses(it) }
+            place = song.partName(songRow).let { if (it.isEmpty()) "TAP A ROW NO. TO NAME" else "PART: $it" } + if (uses > 1) "  ${uses}X" else ""
+            return
+        }
+        uses = if (page == Page.CHAIN) song.chainUses(chain) else song.uses(phrase)
+        val at = if (page == Page.PHRASE && phrase !in song.steps(chain)) null else song.rowOf(chain, ch, songRow)
+        place = if (uses == 0) "NOT IN THE SONG" else if (at == null) "PLAYED ${uses}X"
+            else "${S.CHANNELS[at.second]} ROW ${Values.number(at.first)} ${song.partName(at.first)}".trim() + if (uses > 1) " ${uses}X" else ""
+    }
 
     // Said once each time one is opened, as a change to something that plays in many places is easily made by mistake.
-    private var warned = -1
+    private var warned = false
     private fun warn() {
-        val key = pattern() * 8 + ch
-        if (page != Page.PATTERN || warned == key || message.isNotEmpty() && clock() - messageTime in 0..1500) return
-        warned = key
-        if (uses > 1) say("CHANGED IN $uses FRAMES")
+        if (warned || page != Page.PHRASE && page != Page.CHAIN || message.isNotEmpty() && clock() - messageTime in 0..1500) return
+        placeOf = -1; look()
+        if (uses > 1) say("CHANGED IN $uses PLACES")
+        warned = true
     }
 
     private val visited = ArrayList<Page>()
@@ -270,25 +335,57 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         if (p == page) return
         visited += page
         if (visited.size > 20) visited.removeAt(0)
-        if (page == Page.PATTERN && (p == Page.INSTR || p == Page.DRAW || p == Page.SOUNDS) && ch != NesSong.DMC) instr = instrHere()
-        page = p; warned = -1
-        if (p == Page.LIST) list.open(ch, pattern(), frame)
+        // Moving to the right follows whatever is under the cursor.
+        if (page == Page.SONG && (p == Page.CHAIN || p == Page.PHRASE)) song[songAt()].let { if (it != NONE) { chain = it; if (p == Page.PHRASE) phraseOfChain(0) } }
+        else if (page == Page.CHAIN && p == Page.PHRASE) phraseOfChain(row)
+        else if (page == Page.PHRASE && (p == Page.INSTR || p == Page.DRAW || p == Page.SOUNDS) && ch != S.DMC) instr = instrHere()
+        if (p == Page.LIST) list.open(ch, if (page == Page.SONG) song[songAt()].let { if (it == NONE) -1 else song[S.CHAIN + it * 32] } else phrase, songRow)
+        page = p; warned = false
         if (p == Page.FILES) files = host.listSongs()
         if (p == Page.SOUNDS) mine = host.listPresets(KIND)
         if (p == Page.FILES || p == Page.SOUNDS) curRow[p.ordinal] = 0
-        if (p == Page.FRAME) curRow[p.ordinal] = ch
         listTop = 0
         stayInside()
     }
 
-    private fun pattern(c: Int = ch, f: Int = frame) = song[song.order(f, c)]
-    private fun cell(r: Int = row, c: Int = ch) = song.cell(c, pattern(c), r)
+    private fun phraseOfChain(r: Int) {
+        val p = song[chainAt(r)]
+        if (p != NONE) { if (p != phrase) warned = false; phrase = p; curRow[Page.CHAIN.ordinal] = r }
+    }
 
     /** The instrument in use at the cursor: the last one named above it, or the last one used on the channel. */
     private fun instrHere(): Int {
-        for (r in row downTo 0) song[cell(r) + NesSong.C_INSTR].let { if (it != NONE) return it }
+        for (r in curRow[Page.PHRASE.ordinal] downTo 0) song[S.phrase(phrase, r) + 1].let { if (it != NONE) return it }
         return lastInstr[ch]
     }
+
+    // ================================ screens ============================================
+
+    private val isGrid get() = page == Page.SONG || page == Page.CHAIN || page == Page.PHRASE
+
+    private var row: Int
+        get() = if (page == Page.SONG) songRow else curRow[page.ordinal]
+        set(v) { if (page == Page.SONG) songRow = v else curRow[page.ordinal] = v }
+    private var col: Int
+        get() = if (page == Page.SONG) ch - left else curCol[page.ordinal]
+        set(v) { if (page == Page.SONG) ch = v + left else curCol[page.ordinal] = v }
+
+    private fun grid(r: Int, x: Int, room: Int, kind: Kind, addr: Int, help: String = "") = Cell(x / 8, r, kind, addr, help = help, x = x, room = room)
+
+    /** The cells of row [r] on a grid screen. */
+    private fun gridRow(r: Int): List<Cell> = when (page) {
+        Page.SONG -> List(4) { grid(2 + r - songTop, 24 + it * 24, 18, Kind.CHAIN, S.SONG + r * 8 + it + left, "CHAIN") }
+        Page.CHAIN -> chainAt(r).let { listOf(grid(2 + r, 24, 18, Kind.PHRASE, it, "PHRASE"), grid(2 + r, 45, 25, Kind.SIGNED, it + 1, if (ch == S.NOI || ch == S.DMC) "NO EFFECT ON ${S.CHANNELS[ch]}" else "TRANSPOSE SEMITONES")) }
+        Page.PHRASE -> {
+            val a = S.phrase(phrase, r); val m = S.more(phrase, r); val xs = if (col < 5) COL_X else COL_X2; val ws = if (col < 5) COL_W else COL_W2
+            listOf(
+                Kind.NOTE to a, Kind.INSTR to a + 1, Kind.VOLUME to m, Kind.CMD to a + 2, Kind.VALUE to a + 3, Kind.CMD to m + 1, Kind.VALUE to m + 2,
+            ).mapIndexed { k, (kind, at) -> grid(2 + r, xs[k], ws[k], kind, at) }
+        }
+        else -> emptyList()
+    }
+
+    private fun cursorCell(): Cell? = if (isGrid) gridRow(row).getOrNull(col) else null
 
     private fun act(row: Int, text: String, help: String, col: Int = 1, f: () -> Unit) = listOf(Field(col, row, text, text.length.coerceAtMost(14), help, act = f))
 
@@ -300,7 +397,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             listOf(
                 num(2, "TEMPO", NesSong.TEMPO, 10, 32..999, "150 IS NORMAL"),
                 num(3, "SPEED", NesSong.SPEED, 1, 1..31, "TICKS PER ROW"),
-                num(4, "ROWS", NesSong.ROWS, 4, 1..NesSong.MAX_ROWS, "IN EACH PATTERN"),
+                listOf(Field(9, 4, Values.number(song[S.TRANSPOSE]), 3, "TRANSPOSE SEMITONES", "TRANSP", edit = { x, up -> song[S.TRANSPOSE] = (song[S.TRANSPOSE] + x + up * 16) and 255 })),
                 listOf(Field(9, 5, if (song.vrc6) "ON" else "OFF", 3, "3 MORE CHANNELS", "VRC6", edit = { _, _ -> switchVrc6() }, act = { switchVrc6() })),
                 listOf(Field(9, 7, colors.name, 5, "A+LEFT/RIGHT: CHANGE", "COLOR", edit = { x, up ->
                     theme = (theme + x + up).mod(Tracker.THEMES.size); host.themeChanged() })),
@@ -308,7 +405,7 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
                 act(11, "LICENSES", "A: SHOW") { host.showLicenses() },
                 act(13, "SYSTEM: NES", "A: CHANGE") { host.pickSystem() },
                 act(14, if (host.mono) "AUDIO: MONO" else "AUDIO: STEREO", "A: MONO OR STEREO") { host.mono = !host.mono },
-                act(16, "PATTERN LIST", "A: OPEN") { goTo(Page.LIST) },
+                act(16, "PHRASE LIST", "A: OPEN") { goTo(Page.LIST) },
                 act(17, "SORT NUMBERS", "A: IN SONG ORDER") { sortNumbers() },
             )
         }
@@ -331,13 +428,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
             }
         }
         Page.SOUNDS -> sounds().mapIndexed { i, n -> act(2 + i - listTop, n, if (n in mine) "A: LOAD  B+A: DELETE" else "A: LOAD") { loadSound(n) } }
-        Page.MIXER -> (0 until song.channels).map { c ->
+        Page.MIXER -> (0 until song.active).map { c ->
             listOf(Field(11, 2 + c, if (engine.mute[c]) "OFF" else "ON", 3, "A: MUTE  A+RIGHT:SOLO", LONG_NAMES[c], edit = { _, _ -> solo(c) },
                 act = { engine.mute[c] = !engine.mute[c] }))
         }
-        Page.FRAME -> (0 until song.channels).map { c ->
-            listOf(Field(10, 2 + c, Values.number(pattern(c)), 2, "A, A: NEW PATTERN", LONG_NAMES[c].take(8), edit = { x, up -> stepPattern(c, x + up * 16) }, act = { newPattern(c) }))
-        } + ORDER_ACTS.mapIndexed { i, (n, h) -> act(11 + i, n, h) { orderAction(i) } }
         Page.INSTR -> listOf(listOf(Field(7, 2, song.instrName(instr).ifEmpty { "------" }.take(8), 8, "A: TYPE A NAME", "NAME", 0,
             edit = { x, up -> instr = (instr + x + up * 16).coerceIn(0, NesSong.INSTRUMENTS - 1) },
             act = { host.askText("Name of the instrument", song.instrName(instr), 12) { n -> change { song.setInstrName(instr, n.trim()) } } }))) +
@@ -371,18 +465,6 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     }
 
 
-    private fun stepPattern(c: Int, by: Int) = song.order(frame, c).let { song[it] = (song[it] + by).coerceIn(0, NesSong.PATTERNS - 1) }
-
-    /** A twice on a pattern number: one that is still empty. */
-    private fun newPattern(c: Int) {
-        val a = song.order(frame, c)
-        if (insertAt == a && clock() - insertTime < 450) {
-            val p = song.freePattern(c, song[a] + 1)
-            if (p < 0) say("NONE LEFT") else { song[a] = p; say("NEW ${Values.number(p)}") }
-            insertAt = -1
-        } else { insertAt = a; insertTime = clock() }
-    }
-
     /** Only decides whether the three channels show and sound. What is written on them stays in the song and its file. */
     private fun switchVrc6() {
         song[NesSong.VRC6] = if (song.vrc6) 0 else 1
@@ -410,8 +492,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         engine.stop()
         change(f)
         currentFile = ""
-        frame = 0; row = 0; ch = 0; col = 0; instr = 0; stepAt = 0; songTop = 0; follow = false
-        lastInstr.fill(0)
+        songRow = 0; songTop = 0; ch = 0; left = 0; curRow.fill(0); curCol.fill(0); instr = 0; stepAt = 0
+        chain = song[S.SONG].let { if (it == NONE) 0 else it }
+        phrase = song[S.CHAIN + chain * 32].let { if (it == NONE) 0 else it }
+        lastChain = chain; lastPhrase = phrase; lastInstr.fill(0)
         page = Page.SONG
         markRow = -1
         say("UNDO GOES BACK")
@@ -449,21 +533,21 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     private fun move(dx: Int, dy: Int) {
         when (page) {
-            Page.PATTERN -> {
-                follow = false
-                if (markRow >= 0) { row = (row + dy).coerceIn(0, song.rows - 1); col = (col + dx).coerceIn(0, COLS - 1); return }
-                // The frames follow each other without a seam.
-                row += dy
-                if (row < 0) { if (frame > 0) { frame--; row = song.rows - 1 } else row = 0 }
-                if (row >= song.rows) { if (frame < song.frames - 1) { frame++; row = 0 } else row = song.rows - 1 }
-                // So do the channels, to the left and right.
-                val flat = (flat + dx).coerceIn(0, song.channels * COLS - 1)
-                ch = flat / COLS; col = flat % COLS
-            }
             Page.SONG -> {
-                if (dy != 0) { follow = false; frame = (frame + dy).coerceIn(0, song.frames - 1); row = 0 }
-                ch = (ch + dx).coerceIn(0, song.channels - 1)
+                songRow = (songRow + dy).coerceIn(0, ChainSong.MANY - 1); ch = (ch + dx).coerceIn(0, song.active - 1); showChannel()
+                // A marked block stays within the channels on the screen.
+                if (markRow >= 0) markCol = (markCh - left).coerceIn(0, 3)
                 scroll()
+            }
+            Page.CHAIN, Page.PHRASE -> {
+                if (page == Page.PHRASE && markRow < 0 && row + dy !in 0..15) {
+                    // The phrases of a chain follow each other without a seam. At its ends the cursor stays where it is.
+                    val r = song.stepBeside(chain, curRow[Page.CHAIN.ordinal], phrase, dy)
+                    if (r >= 0) { phraseOfChain(r); row = if (dy > 0) 0 else 15 }
+                    return
+                }
+                row = (row + dy).mod(16)
+                col = (col + dx).coerceIn(0, gridRow(row).size - 1)
             }
             Page.HELP -> helpPage = (helpPage + dx + dy).mod(HELP.size)
             else -> {
@@ -479,17 +563,18 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         }
     }
 
+    private fun showChannel() { left = left.coerceIn((ch - 3).coerceAtLeast(0), ch).coerceAtMost(song.active - 4) }
+
     /** Some screens show what the cursor stands on. */
     private fun landed() {
         if (page == Page.DRAW && curRow[page.ordinal] == 0) stepAt = curCol[page.ordinal]
         if (page == Page.DRAW && curRow[page.ordinal] == 1) macro = curCol[page.ordinal]
         if (page == Page.INSTR && curRow[page.ordinal] in 1..4) macro = curRow[page.ordinal] - 1
-        if (page == Page.FRAME && curRow[page.ordinal] < song.channels) ch = curRow[page.ordinal]
     }
 
     private fun scroll() {
-        songTop = songTop.coerceIn((frame - 15).coerceAtLeast(0), frame)
-        if (page == Page.SONG || page == Page.PATTERN || page == Page.HELP || page == Page.LIST) return
+        songTop = songTop.coerceIn((songRow - 15).coerceAtLeast(0), songRow)
+        if (isGrid || page == Page.HELP || page == Page.LIST) return
         val i = page.ordinal
         // The list has to be where it was to know how long it is.
         val f = fields()
@@ -499,107 +584,145 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         if (page == Page.FILES) listTop = if (curRow[i] < ACTIONS) 0 else listTop.coerceIn((curRow[i] - ACTIONS - 7).coerceAtLeast(0), curRow[i] - ACTIONS)
     }
 
-    /** B with a direction: longer steps. */
+    /** B with a direction: jump to neighboring chains, phrases, channels or numbers. */
     private fun browse(dx: Int, dy: Int) {
         when (page) {
-            Page.PATTERN, Page.FRAME -> {
-                follow = false
-                ch = (ch + dx).coerceIn(0, song.channels - 1)
-                frame = (frame + dy).coerceIn(0, song.frames - 1)
-                if (page == Page.FRAME && dx != 0) curRow[page.ordinal] = ch
+            Page.SONG -> { songRow = (songRow + dy * 16).coerceIn(0, ChainSong.MANY - 1); ch = (ch + dx).coerceIn(0, song.active - 1); showChannel(); scroll() }
+            Page.CHAIN -> {
+                val r = songRow + dy; val c = ch + dx
+                if (r in 0 until ChainSong.MANY && c in 0 until song.active) {
+                    val v = song[S.SONG + r * 8 + c]
+                    if (v != NONE) { songRow = r; ch = c; chain = v; warned = false; scroll() }
+                }
             }
-            Page.SONG -> { follow = false; frame = (frame + dy * 16).coerceIn(0, song.frames - 1); row = 0; move(dx, 0) }
-            Page.INSTR, Page.DRAW -> instr = (instr + dx - dy * 16).coerceIn(0, NesSong.INSTRUMENTS - 1)
+            Page.PHRASE -> if (dx != 0) {
+                val c = ch + dx
+                if (c in 0 until song.active) {
+                    val v = song[S.SONG + songRow * 8 + c]
+                    if (v != NONE) { ch = c; chain = v; phraseOfChain(0) }
+                }
+            } else {
+                val r = curRow[Page.CHAIN.ordinal] + dy
+                if (r in 0..15) phraseOfChain(r)
+            }
+            Page.INSTR, Page.DRAW -> instr = (instr + dx - dy * 16).coerceIn(0, S.INSTRUMENTS - 1)
             else -> move(dx, dy)
         }
     }
 
     // ================================ editing ============================================
 
-    private fun emptyValue(c: Int) = if (c == 1 || c == 2) NONE else 0
+    private fun emptyValue(k: Kind) = when (k) { Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.VOLUME -> NONE; else -> 0 }
+
+    private fun isEmpty(c: Cell) = when (c.kind) {
+        Kind.CHAIN, Kind.PHRASE, Kind.INSTR, Kind.VOLUME -> song[c.addr] == NONE
+        Kind.NOTE, Kind.CMD -> song[c.addr] == 0
+        else -> false
+    }
 
     /** A by itself. */
     private fun activate() {
-        val again = clock() - insertTime < 450
-        when (page) {
-            Page.PATTERN -> {
-                follow = false
-                val a = cell()
-                if (again && insertAt == a + col && col == 0) {
-                    // Pressed again on a new note: first a cut, then a release.
-                    song[a + 1] = NONE
-                    song[a] = if (song[a] == NesSong.CUT) NesSong.RELEASE else NesSong.CUT
-                    say(if (song[a] == NesSong.CUT) "CUT: STOPS THE NOTE" else "REL: LETS IT FADE")
-                    insertTime = clock()
-                    return quiet()
-                }
-                insertAt = -1
-                if (song[a + col] == emptyValue(col) && col != 4 && col != 6) { insert(a); insertAt = a + col; insertTime = clock() } else remember(a)
-                if (col == 0 || col == 1) hearCell()
-            }
-            Page.SONG -> newPattern(ch)
-            Page.HELP -> helpPage = (helpPage + 1) % HELP.size
-            else -> {
-                fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.act?.invoke()
-                if (page == Page.DRAW) hear(ch, instr)
-            }
+        if (page == Page.HELP) { helpPage = (helpPage + 1) % HELP.size; return }
+        val c = cursorCell() ?: run {
+            fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.act?.invoke()
+            if (page == Page.DRAW) hear(ch, instr)
+            return
+        }
+        val again = insertAt == c.addr && clock() - insertTime < 450
+        if (again && c.kind == Kind.NOTE) {
+            // Pressed again on a new note: first a cut, then a release.
+            song[c.addr + 1] = NONE
+            song[c.addr] = if (song[c.addr] == S.CUT) S.RELEASE else S.CUT
+            say(if (song[c.addr] == S.CUT) "CUT: STOPS THE NOTE" else "REL: LETS IT FADE")
+            insertTime = clock()
+            return quiet()
+        }
+        insertAt = -1
+        if (isEmpty(c)) { insert(c); insertAt = c.addr; insertTime = clock(); swapFrom = -1 }
+        else if (again) insertNew(c)
+        else {
+            remember(c)
+            // An instrument number can be swapped for a new one without clearing it first.
+            if (c.kind == Kind.INSTR) { insertAt = c.addr; insertTime = clock(); swapFrom = song[c.addr] }
+        }
+        hearCell(c)
+    }
+
+    private fun insert(c: Cell) {
+        when (c.kind) {
+            Kind.CHAIN -> song[c.addr] = lastChain
+            Kind.PHRASE -> song[c.addr] = lastPhrase
+            Kind.NOTE -> { song[c.addr] = lastNote[ch]; if (ch != S.DMC && song[c.addr + 1] == NONE) song[c.addr + 1] = lastInstr[ch] }
+            Kind.INSTR -> song[c.addr] = lastInstr[ch]
+            Kind.VOLUME -> song[c.addr] = lastVol
+            Kind.CMD -> { song[c.addr] = lastFx; song[c.addr + 1] = lastValue[lastFx] }
+            else -> {}
         }
     }
 
-    private fun insert(a: Int) {
-        when (col) {
-            0 -> { song[a] = lastNote[ch]; if (ch != NesSong.DMC && song[a + 1] == NONE) song[a + 1] = lastInstr[ch] }
-            1 -> song[a + 1] = lastInstr[ch]
-            2 -> song[a + 2] = lastVol
-            3, 5 -> { song[a + col] = lastFx; song[a + col + 1] = lastValue[lastFx] }
+    /** A pressed twice: use the next free chain, phrase or instrument. */
+    private fun insertNew(c: Cell) {
+        val free = when (c.kind) {
+            Kind.CHAIN -> { song[c.addr] = NONE; song.freeChain() }
+            Kind.PHRASE -> { song[c.addr] = NONE; song.freePhrase() }
+            Kind.INSTR -> { song[c.addr] = NONE; song.freeInstr(swapFrom) }
+            else -> return remember(c)
         }
+        if (free < 0) { if (swapFrom >= 0 && c.kind == Kind.INSTR) song[c.addr] = swapFrom; return say("NONE LEFT") }
+        song[c.addr] = free
+        remember(c)
+        say((if (c.kind == Kind.INSTR) "NEW INSTR " else "NEW ") + Values.number(free))
     }
 
-    private fun remember(a: Int) {
-        when (col) {
-            0 -> if (song[a] in 1..NesSong.NOTES) { lastNote[ch] = song[a]; song[a + 1].let { if (it != NONE) lastInstr[ch] = it } }
-            1 -> song[a + 1].let { if (it != NONE) lastInstr[ch] = it }
-            2 -> song[a + 2].let { if (it != NONE) lastVol = it }
-            3, 5 -> song[a + col].let { if (it != 0) { lastFx = it; lastValue[it] = song[a + col + 1] } }
-            4, 6 -> song[a + col - 1].let { if (it != 0) lastValue[it] = song[a + col] }
+    private fun remember(c: Cell) {
+        val v = song[c.addr]
+        when (c.kind) {
+            Kind.CHAIN -> if (v != NONE) lastChain = v
+            Kind.PHRASE -> if (v != NONE) lastPhrase = v
+            Kind.NOTE -> if (v in 1..S.NOTES) { lastNote[ch] = v; song[c.addr + 1].let { if (it != NONE) lastInstr[ch] = it } }
+            Kind.INSTR -> if (v != NONE) lastInstr[ch] = v
+            Kind.VOLUME -> if (v != NONE) lastVol = v
+            Kind.CMD -> if (v != 0) { lastFx = v; lastValue[v] = song[c.addr + 1] }
+            Kind.VALUE -> song[c.addr - 1].let { if (it != 0) lastValue[it] = v }
+            else -> {}
         }
     }
 
     /** A with a direction. [up] is 1 for up and -1 for down. */
     private fun edit(dx: Int, up: Int) {
         insertAt = -1
-        when (page) {
-            Page.PATTERN -> {
-                follow = false
-                val a = cell(); val v = song[a + col]
-                if ((col == 4 || col == 6) && song[a + col - 1] == 0) return say("PICK A COMMAND FIRST")
-                if (v == emptyValue(col) && col != 4 && col != 6) insert(a)
-                else song[a + col] = when (col) {
-                    // Past the highest note come the cut and the release.
-                    0 -> if (v > NesSong.NOTES) (v + dx).coerceIn(NesSong.NOTES, NesSong.RELEASE) else {
-                        val n = v + dx + up * if (ch == NesSong.NOI || ch == NesSong.DMC) 4 else 12
-                        if (n in 1..(if (ch == NesSong.NOI || ch == NesSong.DMC) 16 else NesSong.NOTES)) n else v
-                    }
-                    1 -> (v + dx + up * 16).coerceIn(0, NesSong.INSTRUMENTS - 1)
-                    2 -> (v + dx + up * 4).coerceIn(0, 15)
-                    3, 5 -> (v + dx + up).let { if (it < 1) Fx.LETTERS.length - 1 else if (it >= Fx.LETTERS.length) 1 else it }.also { song[a + col + 1] = lastValue[it] }
-                    else -> Values.step(Fx.LETTERS[song[a + col - 1]], v, dx, up, true, when (Fx.LETTERS[song[a + col - 1]]) { 'N' -> 31; 'Y' -> 15; else -> 255 })
-                }
-                remember(a)
-                if (col < 2) hearCell()
-            }
-            Page.SONG -> stepPattern(ch, dx + up * 16)
-            Page.HELP -> {}
-            else -> {
-                if (page == Page.DRAW && curRow[page.ordinal] == 0) {
-                    val a = song.macro(instr, macro)
-                    if (stepAt >= song[a]) setLength(macro, stepAt + 1)
-                    else (a + NesSong.M_VAL + stepAt).let { song[it] = (song.signed(it) + dx + up).coerceIn(NesSong.range(macro)) and 255 }
-                } else fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.edit?.invoke(dx, up)
-                if (page == Page.DRAW || page == Page.INSTR) hear(ch, instr)
-            }
+        if (page == Page.HELP) return
+        val c = cursorCell() ?: run {
+            if (page == Page.DRAW && curRow[page.ordinal] == 0) {
+                val a = song.macro(instr, macro)
+                if (stepAt >= song[a]) setLength(macro, stepAt + 1)
+                else (a + NesSong.M_VAL + stepAt).let { song[it] = (song.signed(it) + dx + up).coerceIn(NesSong.range(macro)) and 255 }
+            } else fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.edit?.invoke(dx, up)
+            if (page == Page.DRAW || page == Page.INSTR) hear(ch, instr)
+            return
         }
+        val v = song[c.addr]
+        if (c.kind == Kind.VALUE && song[c.addr - 1] == 0) return say("PICK A COMMAND FIRST")
+        if (isEmpty(c)) insert(c)
+        else song[c.addr] = when (c.kind) {
+            Kind.CHAIN, Kind.PHRASE -> (v + dx + up * 16).coerceIn(0, ChainSong.MANY - 1)
+            // Past the highest note come the cut and the release.
+            Kind.NOTE -> if (v > S.NOTES) (v + dx).coerceIn(S.NOTES, S.RELEASE) else {
+                val few = ch == S.NOI || ch == S.DMC; val n = v + dx + up * if (few) 4 else 12
+                if (n in 1..(if (few) 16 else S.NOTES)) n else v
+            }
+            Kind.INSTR -> (v + dx + up * 16).coerceIn(0, S.INSTRUMENTS - 1)
+            Kind.VOLUME -> (v + dx + up * 4).coerceIn(0, 15)
+            Kind.CMD -> (v + dx + up).let { if (it < 1) Fx.LETTERS.length - 1 else if (it >= Fx.LETTERS.length) 1 else it }.also { song[c.addr + 1] = lastValue[it] }
+            Kind.VALUE -> Values.step(letter(c.addr - 1), v, dx, up, true, when (letter(c.addr - 1)) { 'N' -> 31; 'Y' -> 15; else -> 255 })
+            else -> (v + dx + up * 16) and 255
+        }
+        remember(c)
+        hearCell(c)
     }
+
+    /** The letter of the command at an address. */
+    private fun letter(a: Int) = Fx.LETTERS[song[a]]
 
     private fun setLength(m: Int, n: Int) {
         val a = song.macro(instr, m); val was = song[a]; val len = n.coerceIn(0, NesSong.STEPS)
@@ -610,42 +733,10 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
         for (k in intArrayOf(NesSong.M_LOOP, NesSong.M_REL)) if (song[a + k] != NONE && song[a + k] >= len) song[a + k] = NONE
     }
 
-    private fun orderAction(i: Int) {
-        val f = song.frames
-        if (i < 3) {
-            if (f >= NesSong.MAX_FRAMES) return say("NONE LEFT")
-            val at = frame + 1
-            val fresh = IntArray(8)
-            for (c in 0..7) {
-                val now = song[song.order(frame, c)]
-                fresh[c] = if (i == 1) now else song.freePattern(c, now + 1)
-                // A hidden channel must not get in the way. It plays the same again, or an empty pattern.
-                if (fresh[c] < 0 && c >= song.channels) fresh[c] = if (i == 2) now else (0 until NesSong.PATTERNS).firstOrNull { song.patternEmpty(c, it) } ?: -1
-                if (fresh[c] < 0) return say("NONE LEFT")
-                if (i == 2 && fresh[c] != now) { song.copy(song.cell(c, now, 0), song.cell(c, fresh[c], 0), NesSong.MAX_ROWS * NesSong.CELL); song.setPatternName(c, fresh[c], song.patternName(c, now)) }
-            }
-            song.copy(song.order(at, 0), song.order(at + 1, 0), (f - at) * 8)
-            // The names of parts move along with their frames.
-            song.copy(NesSong.FRAME_NAME + at * 8, NesSong.FRAME_NAME + (at + 1) * 8, (f - at) * 8); song.setFrameName(at, "")
-            for (c in 0..7) song[song.order(at, c)] = fresh[c]
-            song[NesSong.FRAMES] = f + 1
-            frame = at; row = 0
-            say(arrayOf("NEW", "REPEATED AS", "COPIED TO")[i] + " FRAME ${Values.number(at)}")
-        } else {
-            if (f == 1) return say("ONE HAS TO STAY")
-            song.copy(song.order(frame + 1, 0), song.order(frame, 0), (f - frame) * 8)
-            val name = song.frameName(frame)
-            song.copy(NesSong.FRAME_NAME + (frame + 1) * 8, NesSong.FRAME_NAME + frame * 8, (f - frame) * 8)
-            if (name.isNotEmpty() && song.frameName(frame).isEmpty()) song.setFrameName(frame, name)
-            song[NesSong.FRAMES] = f - 1
-            say("FRAME REMOVED")
-        }
-        stayInside()
-    }
-
-    private fun hearCell() {
-        val n = song[cell()]
-        if (engine.playing || n !in 1..NesSong.NOTES) return
+    private fun hearCell(c: Cell) {
+        if (engine.playing || page != Page.PHRASE || c.kind != Kind.NOTE && c.kind != Kind.INSTR) return
+        val n = song[S.phrase(phrase, row)]
+        if (n !in 1..S.NOTES) return
         quiet()
         engine.preview(ch, n, instrHere()); previewing = ch
     }
@@ -659,48 +750,45 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     // ================================ mark, copy, paste ==================================
 
-    private val flat get() = ch * COLS + col
-
     private fun mark() {
-        if (page != Page.PATTERN) return
-        follow = false
-        if (markRow < 0) { markRow = row; markCol = flat; markStage = 0; return say("MARK: B COPY") }
-        // Pressing B again while SELECT is held marks the channel, then the whole frame.
+        if (!isGrid) return
+        if (markRow < 0) { markRow = row; markCol = col; markCh = ch; markStage = 0; return say("MARK: B COPY") }
+        // Pressing B again while SELECT is held marks the column, then the whole screen.
+        if (page == Page.SONG) return
         markStage++
-        markRow = 0; row = song.rows - 1
-        if (markStage == 1) { markCol = ch * COLS; col = COLS - 1 } else { markCol = 0; ch = song.channels - 1; col = COLS - 1 }
+        markRow = 0; row = 15
+        if (markStage > 1) { markCol = 0; col = gridRow(0).size - 1 }
     }
 
-    private fun area(): Pair<IntRange, IntRange> = if (markRow < 0) row..row to flat..flat
-        else minOf(markRow, row)..maxOf(markRow, row) to minOf(markCol, flat)..maxOf(markCol, flat)
+    private fun block(): List<List<Cell>> {
+        if (markRow < 0) return listOf(listOfNotNull(cursorCell()))
+        val c = minOf(markCol, col)..maxOf(markCol, col)
+        return (minOf(markRow, row)..maxOf(markRow, row)).map { r -> gridRow(r).slice(c) }
+    }
 
     private fun copy() {
-        val (rs, cs) = area()
-        clip = rs.map { r -> cs.map { it % COLS to song[song.cell(it / COLS, pattern(it / COLS), r) + it % COLS] } }
-        if (markRow >= 0) { row = rs.first; ch = cs.first / COLS; col = cs.first % COLS }
-        markRow = -1
+        clip = block().map { r -> r.map { it.kind to song[it.addr] } }
+        if (markRow >= 0) { row = minOf(markRow, row); col = minOf(markCol, col) }
     }
 
+    /** B and A together: clear, keeping a copy to paste. */
     private fun cut() {
         when (page) {
-            Page.PATTERN -> {
-                follow = false
-                val (rs, cs) = area()
-                if (markRow < 0) {
+            Page.SONG, Page.CHAIN, Page.PHRASE -> {
+                val marked = markRow >= 0; val cells = block()
+                copy()
+                if (!marked) cells[0].firstOrNull()?.let { c ->
                     // A single note goes together with its instrument and volume, and a command with its value.
-                    val with = when (col) { 0 -> 0..2; 3 -> 3..4; 5 -> 5..6; else -> col..col }
-                    clip = listOf(with.map { it to song[cell() + it] })
-                    for (k in with) song[cell() + k] = emptyValue(k)
-                } else {
-                    copy()
-                    for (r in rs) for (c in cs) song[song.cell(c / COLS, pattern(c / COLS), r) + c % COLS] = emptyValue(c % COLS)
-                }
+                    val with = gridRow(row).drop(col).take(when (c.kind) { Kind.NOTE -> 3; Kind.CMD -> 2; else -> 1 })
+                    clip = listOf(with.map { it.kind to song[it.addr] })
+                    for (k in with) song[k.addr] = emptyValue(k.kind)
+                } else for (r in cells) for (c in r) song[c.addr] = emptyValue(c.kind)
+                markRow = -1
                 quiet()
             }
             Page.INSTR, Page.DRAW -> if (page == Page.INSTR && curRow[page.ordinal] == 0) { song.resetInstr(instr); say("CLEARED") } else if (page == Page.DRAW || curRow[page.ordinal] in 1..4) { val a = song.macro(instr, macro)
                 for (k in 0 until NesSong.MACRO_SIZE) song[a + k] = 0
                 song[a + NesSong.M_LOOP] = NONE; song[a + NesSong.M_REL] = NONE }
-            Page.SONG -> orderAction(3)
             Page.FILES -> files.getOrNull(curRow[page.ordinal] - ACTIONS)?.let { n ->
                 host.confirm("Delete the saved song “$n”?") { host.deleteSong(n); files = host.listSongs(); stayInside() }
             }
@@ -713,26 +801,35 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
     }
 
     private fun paste() {
-        if (page == Page.SONG && taken >= 0) {
-            // A number from the list. Each channel has its own patterns.
-            if (takenFrom != ch) return say("IT IS FOR ${NesSong.CHANNELS[takenFrom]}")
-            song[song.order(frame, ch)] = taken
-            return say("PASTED")
-        }
-        if (page != Page.PATTERN) return
+        if (!isGrid) return
         if (clip.isEmpty()) return say("NOTHING COPIED")
-        follow = false
-        if (clip[0][0].first != col) {
-            // The columns must match. The cursor may stand anywhere in the channel.
-            col = clip[0][0].first
-        }
+        var pasted = false
         clip.forEachIndexed { i, r ->
-            if (row + i < song.rows) r.forEachIndexed { j, (kind, v) ->
-                val c = flat + j
-                if (c < song.channels * COLS && c % COLS == kind) song[song.cell(c / COLS, pattern(c / COLS), row + i) + kind] = v
+            if (page != Page.SONG && row + i > 15 || row + i >= ChainSong.MANY) return@forEachIndexed
+            val target = gridRow(row + i)
+            r.forEachIndexed { j, (kind, v) ->
+                val c = target.getOrNull(col + j)
+                if (c != null && c.kind == kind) { song[c.addr] = v; pasted = true }
             }
         }
-        say("PASTED")
+        say(if (pasted) "PASTED" else "DOESN'T FIT HERE")
+    }
+
+    /** Copies the chain, phrase or instrument under the cursor to a free number. */
+    private fun cloneUnderCursor() {
+        val c = cursorCell() ?: return
+        if (isEmpty(c)) return
+        val from = song[c.addr]
+        val to = when (c.kind) {
+            Kind.CHAIN -> song.copyChain(from)
+            Kind.PHRASE -> song.copyPhrase(from)
+            Kind.INSTR -> song.freeInstr().also { if (it >= 0) song.copy(S.INSTR + from * S.INSTR_SIZE, S.INSTR + it * S.INSTR_SIZE, S.INSTR_SIZE) }
+            else -> return say("CAN'T CLONE THIS")
+        }
+        if (to < 0) return say("NONE LEFT")
+        song[c.addr] = to
+        remember(c)
+        say("CLONED ${Values.number(from)} TO ${Values.number(to)}")
     }
 
     override fun solo(c: Int) {
@@ -742,27 +839,23 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     // ================================ touch ==============================================
 
-    /** The first of the four channels that SONG shows, and the first of the five on the right. */
-    private fun songLeft() = (ch - 2).coerceIn(0, song.channels - 4)
-    private fun sideFirst() = if (ch < 5) 0 else song.channels - 5
-
-    /** Patterns are shown sixteen rows at a time, and four letters further when the second command is in use. */
-    private val patternTop get() = row / 16 * 16
-    private val colX get() = if (col < 5) COL_X else COL_X2
-    private val colW get() = if (col < 5) COL_W else COL_W2
+    /** The first of the five channels on the right. */
+    private fun sideFirst() = if (ch < 5) 0 else song.active - 5
 
     override fun channelAt(x: Int, y: Int) =
         if (page != Page.HELP && page != Page.LIST && page != Page.DRAW && x >= 15 * 8 && y in 30 until 130) sideFirst() + (y - 30) / 20 else -1
 
-    override val canScroll get() = page != Page.DRAW && page != Page.HELP
-    override val canScrollSide get() = page == Page.SONG || page == Page.PATTERN
+    override val canScroll get() = page == Page.SONG || page == Page.LIST || page == Page.FILES || page == Page.SOUNDS
+    override val canScrollSide get() = page == Page.SONG
     override val rowHeight get() = Pixels.CH
 
     override fun scrollBy(rows: Int) {
         when (page) {
             Page.LIST -> list.scroll(rows)
-            Page.PATTERN -> { follow = false; markRow = -1; row = (row + rows).coerceIn(0, song.rows - 1) }
-            Page.SONG -> { follow = false; frame = (frame + rows).coerceIn(0, song.frames - 1); row = 0; scroll() }
+            Page.SONG -> {
+                songTop = (songTop + rows).coerceIn(0, (song.length() + 16).coerceIn(songTop.coerceAtLeast(240), ChainSong.MANY - 16))
+                songRow = songRow.coerceIn(songTop, songTop + 15)
+            }
             Page.FILES, Page.SOUNDS -> { curRow[page.ordinal] = (curRow[page.ordinal] + rows).coerceIn(0, (fields().size - 1).coerceAtLeast(0)); scroll() }
             else -> {}
         }
@@ -770,42 +863,32 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     /** Dragging sideways goes to the next channels. */
     override fun scrollSide(cols: Int) {
-        if (page != Page.SONG && page != Page.PATTERN) return
-        markRow = -1
-        ch = (ch + cols).coerceIn(0, song.channels - 1)
+        if (page != Page.SONG) return
+        left = (left + cols).coerceIn(0, song.active - 4); ch = ch.coerceIn(left, left + 3)
     }
 
     override fun tap(x: Int, y: Int) {
         fun a() { press(Btn.A); release(Btn.A) }
         channelAt(x, y).let { if (it >= 0) { engine.mute[it] = !engine.mute[it]; return } }
         if (page == Page.LIST) { if (list.tap(x, y)) a(); return }
+        if (page == Page.HELP) { helpPage = (helpPage + 1) % HELP.size; return }
         if (hasButtons && x >= 126 && y in 150 until 180) return button((y - 150) / 10)
-        if (hasButtons && y < 10 && x < 140) return nameIt()
+        if (y < 10 && x < 140 && (page == Page.PHRASE || page == Page.SONG)) return nameIt()
         val r = y / Pixels.CH
-        when (page) {
-            Page.PATTERN -> {
-                if (r == 1) { col = if (col < 5) 5 else 0; return } // to the second command and back
-                val at = patternTop + r - 2
-                if (r !in 2..17 || at >= song.rows) return
-                follow = false
-                val k = (0 until COLS).filter { colX[it] >= 0 }.minBy { Math.abs(colX[it] + colW[it] / 2 - x) }
-                if (at == row && k == col && markRow < 0) a() else { row = at; col = k; insertAt = -1 }
-            }
-            Page.SONG -> {
-                val f = songTop + r - 2
-                if (r !in 2..17 || f >= song.frames) return
-                if (x < 18) { follow = false; if (f != frame) row = 0; frame = f; return nameIt() }
-                val c = songLeft() + ((x - 20) / 24).coerceIn(0, 3)
-                if (f == frame && c == ch) a() else { follow = false; if (f != frame) row = 0; frame = f; ch = c }
-            }
-            Page.HELP -> helpPage = (helpPage + 1) % HELP.size
-            else -> {
-                val f = fields(); val i = page.ordinal
-                val k = f.indices.firstOrNull { f[it].first().row == r && (f[it].first().col < 16) == (x < 15 * 8 || page == Page.DRAW) }?.takeIf { r in 2..17 } ?: return
-                val c = f[k].indices.minBy { Math.abs(f[k][it].col * 8 + f[k][it].w * 4 - x) }
-                if (k == curRow[i] && c == curCol[i]) a() else { curRow[i] = k; curCol[i] = c; insertAt = -1; landed(); if (page == Page.MIXER) a() }
-            }
+        if (isGrid) {
+            if (page == Page.PHRASE && r == 1) { col = if (col < 5) 5 else 0; return } // to the second command and back
+            val at = r - 2 + if (page == Page.SONG) songTop else 0
+            if (r !in 2..17 || at >= ChainSong.MANY) return
+            if (page == Page.SONG && x < 18) { songRow = at; return nameIt() }
+            val cs = gridRow(at)
+            val k = cs.indices.filter { cs[it].x >= 0 }.minBy { Math.abs(cs[it].x + cs[it].room / 2 - x) }
+            if (at == row && k == col && markRow < 0) a() else { row = at; col = k; insertAt = -1 }
+            return
         }
+        val f = fields(); val i = page.ordinal
+        val k = f.indices.firstOrNull { f[it].first().row == r && (f[it].first().col < 16) == (x < 15 * 8 || page == Page.DRAW) }?.takeIf { r in 2..17 } ?: return
+        val c = f[k].indices.minBy { Math.abs(f[k][it].col * 8 + f[k][it].w * 4 - x) }
+        if (k == curRow[i] && c == curCol[i]) a() else { curRow[i] = k; curCol[i] = c; insertAt = -1; landed(); if (page == Page.MIXER) a() }
     }
 
     override fun inWave(x: Int, y: Int) = page == Page.DRAW && x < WX + 134 && y in WY - 8..WY + 100
@@ -833,115 +916,89 @@ class NesTracker(val song: NesSong, private val engine: NesEngine, private val h
 
     override fun draw(p: Pixels) {
         val t = colors
-        if (follow && engine.mode == NesEngine.Mode.SONG) {
-            frame = engine.frame.coerceIn(0, song.frames - 1); row = engine.row.coerceIn(0, song.rows - 1)
-            songTop = songTop.coerceIn((frame - 15).coerceAtLeast(0), frame)
-        }
         p.rect(0, 0, picW, picH, t.bg)
         if (page == Page.HELP) return drawHelp(p, t)
-        if (page == Page.LIST) {
-            list.draw(p, t)
-            p.text(0, 18, if (list.onSpare) "B: TAKE  B+A: EMPTY IT" else "A:OPEN START:HEAR IT", t.dim)
-            if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(22), t.accent)
-            else p.text(0, 19, "B: TAKE ITS NUMBER", t.dim)
-            return
-        }
-        p.text(0, 0, when (page) {
-            Page.SONG -> "SONG"; Page.FRAME -> "FRAME ${Values.number(frame)}"; Page.PATTERN -> "${NesSong.CHANNELS[ch]} PATT ${Values.number(pattern())}"
+        if (page == Page.LIST) { list.draw(p, t); return drawStatus(p, t) }
+        val title = when (page) {
+            Page.SONG -> "SONG " + song.name.take(12); Page.CHAIN -> "CHAIN ${Values.number(chain)}"; Page.PHRASE -> "PHRASE ${Values.number(phrase)}"
             Page.INSTR -> "INSTR ${Values.number(instr)}"; Page.DRAW -> "INSTR ${Values.number(instr)} ${MACRO_NAMES[macro]}"
             Page.SOUNDS -> "PRESETS"; Page.PROJECT -> "PROJECT"; Page.FILES -> "FILES"; else -> "MIXER"
-        }, t.accent)
-        when (page) {
-            Page.SONG -> drawSong(p, t)
-            Page.PATTERN -> drawPattern(p, t)
-            else -> {
-                if (page == Page.DRAW) drawGraph(p, t)
-                if (page == Page.INSTR) {
-                    for ((k, s) in listOf("LN", "LP", "RL").withIndex()) p.text(6 + k * 3, 4, s, t.dim)
-                    p.text(16, 14, "PRESET", t.dim)
-                    for (m in 0 until NesSong.MACROS) { mini(p, t, 2 + m * 30, 143, m); p.textAt(2 + m * 30, 170, MACRO_NAMES[m].take(3), t.dim) }
-                }
-                if (page == Page.SOUNDS) p.text(0, 1, "FOR INSTR ${Values.number(instr)}", t.dim)
-                if (page == Page.FRAME) p.text(0, 1, "PATTERNS", t.dim)
-                if (page == Page.FILES) { p.text(0, 1, song.name.take(14), t.dim); p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim) }
-                fields().forEachIndexed { r, cs ->
-                    if (page == Page.FILES && r >= ACTIONS && cs[0].row !in 10..17 || cs[0].row !in 2..17) return@forEachIndexed
-                    cs.forEachIndexed { i, c ->
-                        if (c.label != "") p.text(c.labelCol, c.row, c.label, t.fg)
-                        val on = r == curRow[page.ordinal] && i == curCol[page.ordinal]
-                        val open = page == Page.DRAW && r == 1 && i == macro
-                        if (on) p.text(c.col, c.row, c.text.take(14), t.bg, t.accent) else p.text(c.col, c.row, c.text.take(14), if (open) t.accent else t.fg)
-                    }
+        }
+        p.text(0, 0, title, t.accent)
+        if (page == Page.PHRASE) song.phraseName(phrase).let { p.textAt(title.length * 8 + 6, 0, it.ifEmpty { "+NAME" }, if (it.isEmpty()) t.dim else t.fg, 7) }
+        if (isGrid) {
+            look()
+            p.text(16, 14, if (page == Page.SONG) "CHAIN" else "PHRASE", t.dim)
+            BUTTONS.forEachIndexed { i, b -> p.text(16, 15 + i, b, t.fg) }
+            drawGrid(p, t)
+        } else {
+            if (page == Page.DRAW) drawGraph(p, t)
+            if (page == Page.INSTR) {
+                for ((k, s) in listOf("LN", "LP", "RL").withIndex()) p.text(6 + k * 3, 4, s, t.dim)
+                p.text(16, 14, "PRESET", t.dim)
+                for (m in 0 until NesSong.MACROS) { mini(p, t, 2 + m * 30, 143, m); p.textAt(2 + m * 30, 170, MACRO_NAMES[m].take(3), t.dim) }
+            }
+            if (page == Page.SOUNDS) p.text(0, 1, "FOR INSTR ${Values.number(instr)}", t.dim)
+            if (page == Page.FILES) { p.text(0, 1, song.name.take(14), t.dim); p.text(0, 9, if (files.isEmpty()) "NO SAVED SONGS" else "SAVED SONGS", t.dim) }
+            fields().forEachIndexed { r, cs ->
+                if (page == Page.FILES && r >= ACTIONS && cs[0].row !in 10..17 || cs[0].row !in 2..17) return@forEachIndexed
+                cs.forEachIndexed { i, c ->
+                    if (c.label != "") p.text(c.labelCol, c.row, c.label, t.fg)
+                    val on = r == curRow[page.ordinal] && i == curCol[page.ordinal]
+                    val open = page == Page.DRAW && r == 1 && i == macro
+                    if (on) p.text(c.col, c.row, c.text.take(14), t.bg, t.accent) else p.text(c.col, c.row, c.text.take(14), if (open) t.accent else t.fg)
                 }
             }
         }
-        if (page == Page.PATTERN) song.patternName(ch, pattern()).let { p.textAt((9 + Values.number(pattern()).length) * 8 + 5, 0, it.ifEmpty { "+NAME" }, if (it.isEmpty()) t.dim else t.fg, 6) }
-        if (hasButtons) {
-            p.textAt(128, 140, "PATT", t.dim)
-            BUTTONS.forEachIndexed { i, b -> p.text(16, 15 + i, b, t.fg) }
-        }
         drawSidebar(p, t)
-        val help = help()
-        p.text(0, 18, help.take(22), t.dim)
-        if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(22), t.accent)
-        else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
-        else if (hasButtons) {
-            val n = uses; val part = song.partName(frame)
-            p.text(0, 19, (if (page == Page.SONG && part.isEmpty()) "TAP A ROW NO. TO NAME" else "FRAME ${Values.number(frame)}/${Values.number(song.frames - 1)} $part".trim() + if (n > 1) " ${n}X" else "").take(22), if (n > 1 && page == Page.PATTERN) t.accent else t.dim)
+        drawStatus(p, t)
+    }
+
+    private fun valueText(c: Cell): String = song[c.addr].let { v ->
+        when (c.kind) {
+            Kind.NOTE -> S.noteName(ch, v)
+            Kind.VOLUME -> if (v == NONE) "-" else Values.small(v)
+            Kind.CMD -> Fx.LETTERS[v].toString()
+            Kind.VALUE -> if (song[c.addr - 1] == 0) "--" else Values.text(v)
+            else -> Values.number(v)
+        }
+    }
+
+    private fun drawGrid(p: Pixels, t: Tracker.Theme) {
+        when (page) {
+            Page.SONG -> {
+                for (i in 0..3) p.textAt(21 + i * 24, 10, S.CHANNELS[left + i], if (left + i == ch) t.accent else t.dim, 6)
+                // More channels wait to the left or right.
+                if (left > 0) p.textAt(8, 10, "<", t.accent); if (left + 4 < song.active) p.textAt(112, 10, ">", t.accent)
+            }
+            Page.CHAIN -> p.text(0, 1, "   PH TSP NAME", t.dim)
+            else -> for ((x, s) in if (col < 5) listOf(22 to "NOTE", 48 to "IN", 66 to "VL", 83 to "CMD") else listOf(23 to "IN", 41 to "VL", 57 to "CMD", 89 to "CMD")) p.textAt(x, 10, s, t.dim, 6)
+        }
+        for (i in 0..15) {
+            val r = i + if (page == Page.SONG) songTop else 0; val y = (i + 2) * 10
+            if (r % 4 == 0) p.rect(0, y, 118, 10, t.stripe)
+            (if (page == Page.SONG) Values.number(r) else Values.small(r)).let { p.textAt(0, y, it, if (page == Page.SONG && song.rowName(r).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
+            val marked = markRow >= 0 && r in minOf(markRow, row)..maxOf(markRow, row)
+            gridRow(r).forEachIndexed { k, c ->
+                if (c.x < 0) return@forEachIndexed
+                val here = r == row && k == col; val lit = here || marked && k in minOf(markCol, col)..maxOf(markCol, col)
+                val s = valueText(c); val step = maxOf(5, Values.spread(s, c.room))
+                if (lit) p.rect(c.x - 1, y, s.length * step + 1, 10, if (here) t.accent else t.fg)
+                p.textAt(c.x, y, s, if (lit) t.bg else if (isEmpty(c) || c.kind == Kind.VALUE && song[c.addr - 1] == 0 || c.kind == Kind.SIGNED && song[c.addr] == 0) t.dim else t.fg, step)
+            }
+            if (page == Page.CHAIN) song[chainAt(r)].let { if (it != NONE) p.textAt(72, y, song.phraseName(it), t.dim, 6) }
+            if (engine.playing) for (v in engine.voices) if (v.playing && v.ch < song.active) {
+                val here = when (page) {
+                    Page.SONG -> engine.mode == Engine.Mode.SONG && v.songRow == r && v.ch - left in 0..3
+                    Page.CHAIN -> engine.mode != Engine.Mode.PHRASE && v.chain == chain && v.chainRow == r
+                    else -> v.phrase == phrase && v.phraseRow == r
+                }
+                if (here) arrow(p, if (page == Page.SONG) 18 + (v.ch - left) * 24 else 17, y + 1, t.accent)
+            }
         }
     }
 
     private fun arrow(p: Pixels, x: Int, y: Int, c: Int) { for (i in 0..3) p.rect(x + i, y + i, 1, 7 - i * 2, c) }
-
-    private fun drawSong(p: Pixels, t: Tracker.Theme) {
-        val left = songLeft()
-        for (k in 0..3) p.textAt(21 + k * 24, 10, NesSong.CHANNELS[left + k], if (left + k == ch) t.accent else t.dim, 6)
-        // More channels wait to the left or right.
-        if (left > 0) p.textAt(8, 10, "<", t.accent); if (left + 4 < song.channels) p.textAt(112, 10, ">", t.accent)
-        for (i in 0..15) {
-            val f = songTop + i; val y = i + 2
-            if (f % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            Values.number(f).let { p.textAt(0, y * 10, it, if (f < song.frames && song.frameName(f).isNotEmpty()) t.accent else t.dim, maxOf(5, Values.spread(it, 18))) }
-            for (k in 0..3) {
-                val c = left + k
-                if (f >= song.frames) { p.text(3 + k * 3, y, "--", t.dim); continue }
-val n = Values.number(pattern(c, f)); val on = f == frame && c == ch; val step = maxOf(5, Values.spread(n, 18))
-                if (on) p.rect(23 + k * 24, y * 10, n.length * step + 1, 10, t.accent)
-                p.textAt(24 + k * 24, y * 10, n, if (on) t.bg else t.fg, step)
-            }
-            if (engine.playing && engine.frame == f) arrow(p, 18, y * 10 + 1, t.accent)
-        }
-    }
-
-    private fun fieldText(k: Int, a: Int, c: Int) = song[a + k].let { v ->
-        when (k) {
-            0 -> NesSong.noteName(c, v)
-            1 -> if (v == NONE) "--" else Values.number(v)
-            2 -> if (v == NONE) "-" else Values.small(v)
-            3, 5 -> Fx.LETTERS[v].toString()
-            else -> if (song[a + k - 1] == 0) "--" else Values.text(v)
-        }
-    }
-
-    private fun drawPattern(p: Pixels, t: Tracker.Theme) {
-        for ((x, s) in if (col < 5) listOf(22 to "NOTE", 48 to "IN", 66 to "VL", 83 to "CMD") else listOf(23 to "IN", 41 to "VL", 57 to "CMD", 89 to "CMD")) p.textAt(x, 10, s, t.dim, 6)
-        val (rs, cs) = area()
-        for (i in 0..15) {
-            val r = patternTop + i; val y = i + 2
-            if (r >= song.rows) break
-            if (r % 4 == 0) p.rect(0, y * 10, 118, 10, t.stripe)
-            Values.number(r).let { p.textAt(0, y * 10, it, t.dim, Values.spread(it, 18)) }
-            val a = cell(r)
-            for (k in 0 until COLS) {
-                val x = colX[k]; if (x < 0) continue
-                val here = r == row && k == col; val marked = markRow >= 0 && r in rs && ch * COLS + k in cs
-                val text = fieldText(k, a, ch); val step = maxOf(5, Values.spread(text, colW[k]))
-                if (here || marked) p.rect(x - 1, y * 10, text.length * step + 1, 10, if (here) t.accent else t.fg)
-                p.textAt(x, y * 10, text, if (here || marked) t.bg else if (song[a + k] == emptyValue(k)) t.dim else t.fg, step)
-            }
-            if (engine.playing && engine.frame == frame && engine.row == r) arrow(p, 18, y * 10 + 1, t.accent)
-        }
-    }
 
     /** One step of a sequence in a box: where its bar starts from the top, and how tall it is. */
     private fun bar(m: Int, v: Int, h: Int): Pair<Int, Int> {
@@ -991,21 +1048,27 @@ val n = Values.number(pattern(c, f)); val on = f == frame && c == ch; val step =
                 p.rect(SIDE_X, y * 10 + 13, (v.loud * 30).toInt(), 4, t.accent)
             }
         }
-        p.textAt(SIDE_X, 130, when (engine.mode) { NesEngine.Mode.STOP -> "STOP"; NesEngine.Mode.SONG -> "SONG"; else -> "FRAM" }, if (engine.playing) t.accent else t.dim)
+        p.textAt(SIDE_X, 130, when (engine.mode) { Engine.Mode.STOP -> "STOP"; Engine.Mode.SONG -> "SONG"; Engine.Mode.CHAIN -> "CHN"; Engine.Mode.PHRASE -> "PHR" }, if (engine.playing) t.accent else t.dim)
     }
 
-    private fun help(): String = when (page) {
-        Page.PATTERN -> {
-            val a = cell()
-            when (col) {
-                0 -> if (ch == NesSong.DMC) "DRUM SAMPLE" else if (ch == NesSong.NOI) "NOISE PITCH" else "NOTE"
-                1 -> if (ch == NesSong.DMC) "NOT USED BY SAMPLES" else song[a + 1].let { if (it == NONE) "INSTRUMENT" else song.instrName(it).ifEmpty { "INSTRUMENT" } }
-                2 -> if (ch == NesSong.TRI) "0 IS OFF, REST IS ON" else if (ch == NesSong.DMC) "NOT USED BY SAMPLES" else "VOLUME"
-                else -> Fx.HELP[song[a + if (col < 5) 3 else 5]]
-            }
+    private fun drawStatus(p: Pixels, t: Tracker.Theme) {
+        p.text(0, 18, help().take(22), t.dim)
+        if (message.isNotEmpty() && clock() - messageTime < 1800) p.text(0, 19, message.take(22), t.accent)
+        else if (markRow >= 0) p.text(0, 19, "B COPY   B+A CUT", t.accent)
+        else if (page == Page.LIST) p.text(0, 19, if (list.onSpare) "B+A: EMPTY IT" else "B: TAKE ITS NUMBER", t.dim)
+        else if (hasButtons) p.text(0, 19, place.take(22), if (uses > 1 && page != Page.SONG) t.accent else t.dim)
+    }
+
+    private fun help(): String {
+        if (page == Page.LIST) return "A:OPEN START:HEAR IT"
+        val c = cursorCell() ?: return fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.help ?: ""
+        return when (c.kind) {
+            Kind.NOTE -> if (ch == S.DMC) "DRUM SAMPLE" else if (ch == S.NOI) "NOISE PITCH" else "NOTE"
+            Kind.INSTR -> if (ch == S.DMC) "NOT USED BY SAMPLES" else song[c.addr].let { if (it == NONE) "INSTRUMENT" else song.instrName(it).ifEmpty { "INSTRUMENT" } }
+            Kind.VOLUME -> if (ch == S.TRI) "0 IS OFF, REST IS ON" else if (ch == S.DMC) "NOT USED BY SAMPLES" else "VOLUME"
+            Kind.CMD, Kind.VALUE -> Fx.HELP[song[if (c.kind == Kind.CMD) c.addr else c.addr - 1]]
+            else -> c.help
         }
-        Page.SONG -> "A, A: NEW PATTERN"
-        else -> fields().getOrNull(curRow[page.ordinal])?.getOrNull(curCol[page.ordinal])?.help ?: ""
     }
 
     private fun drawHelp(p: Pixels, t: Tracker.Theme) {
@@ -1023,8 +1086,7 @@ val n = Values.number(pattern(c, f)); val on = f == frame && c == ch; val step =
         const val KIND = "nes"
         private val BUTTONS = arrayOf("NEW>", "COPY>", "LIST>")
         private const val ACTIONS = 7 // rows of commands above the list of saved songs
-        private const val COLS = 7
-        // Where the columns of a pattern are, in pixels, and where after scrolling to the second command
+        // Where the columns of a phrase are, in pixels, and where after scrolling to the second command
         private val COL_X = intArrayOf(22, 48, 66, 83, 94, -1, -1)
         private val COL_X2 = intArrayOf(-1, 23, 41, 57, 67, 89, 99)
         // How wide each may be
@@ -1037,37 +1099,37 @@ val n = Values.number(pattern(c, f)); val on = f == frame && c == ch; val step =
         private val MACRO_NAMES = arrayOf("VOLUME", "ARPEGGIO", "PITCH", "DUTY")
         private val VALUE_HELP = arrayOf("HOW LOUD, 0 TO 15", "SEMITONES UP OR DOWN", "BENDS A BIT EACH TICK", "PULSE WIDTH, NOISE 1")
         private val SETTING_HELP = arrayOf("STEPS, 60 A SECOND", "GOES BACK TO HERE", "FROM HERE AFTER REL")
-        private val ORDER_ACTS = listOf("ADD NEW" to "WITH EMPTY PATTERNS", "REPEAT" to "THE SAME PATTERNS", "COPY" to "A COPY TO CHANGE", "REMOVE" to "TAKE THIS FRAME OUT")
 
         internal val HELP = arrayOf(
             arrayOf("BASICS",
                 "!D-PAD OR TAP", "MOVE THE CURSOR", "!A", "PUT IN LAST VALUE", "!A, A ON A NEW NOTE", "CUT. AND AGAIN: REL",
-                "!HOLD A + D-PAD", "CHANGE THE VALUE", "!HOLD B + A", "DELETE", "!START", "LOOP FRAME / STOP",
+                "!HOLD A + D-PAD", "CHANGE THE VALUE", "!HOLD B + A", "DELETE", "!START", "PLAY / STOP",
                 "!SELECT + START", "PLAY WHOLE SONG"),
             arrayOf("MOVING AROUND",
-                "!TABS", "OPEN A SCREEN", "!GO RIGHT, OR DRAG", "MORE CHANNELS", "!B + LEFT/RIGHT", "NEXT CHANNEL", "!B + UP/DOWN", "NEXT FRAME",
-                "!TAP PU1 PU2 TRI...", "MUTE. HOLD: SOLO", "!TAP THE TOP OF PATT", "SECOND COMMAND"),
-            arrayOf("PATTERNS",
-                "!NEW>", "AN EMPTY ONE HERE", "!COPY>", "MAKE THIS ITS OWN. 3X", "BELOW MEANS 3 FRAMES", "PLAY IT", "!LIST>", "ALL PATTERNS, IN SONG",
-                "ORDER. B TAKES A", "NUMBER TO PASTE ON", "SONG"),
+                "!TABS", "OPEN A SCREEN", "!GO RIGHT, OR DRAG", "MORE CHANNELS", "!B + LEFT/RIGHT", "NEXT CHANNEL", "!B + UP/DOWN", "NEXT PHRASE OR CHAIN",
+                "!TAP PU1 PU2 TRI...", "MUTE. HOLD: SOLO", "!TAP THE TOP OF PHRS", "SECOND COMMAND"),
+            arrayOf("PHRASES",
+                "!NEW>", "ADD A PHRASE AFTER", "THIS ONE", "!COPY>", "MAKE THIS ITS OWN. 3X", "BELOW MEANS THE SONG", "PLAYS IT 3 TIMES",
+                "!LIST>", "ALL PHRASES, IN SONG", "ORDER. B TAKES A", "NUMBER TO PASTE IN A", "CHAIN"),
             arrayOf("NAMES AND ORDER",
-                "!TAP A PATTERN'S TITLE", "GIVE IT A NAME", "!TAP A SONG ROW NO.", "NAME THE PART THAT", "STARTS THERE", "!PROJ, SORT NUMBERS",
-                "NUMBERS IN SONG ORDER", "IT SOUNDS THE SAME"),
+                "!TAP A PHRASE'S TITLE", "GIVE IT A NAME", "!TAP A SONG ROW NO.", "NAME THE PART THAT", "STARTS THERE", "!PROJ, SORT NUMBERS",
+                "NUMBERS IN SONG ORDER", "EACH CHANNEL STARTS", "AT A NEW HUNDRED. IT", "SOUNDS THE SAME"),
             arrayOf("NUMBERS",
                 "!00 TO FF", "0 TO 9, THEN A TO F.", "10 IS SIXTEEN. AFTER", "FF COMES 100", "!HOLD A + UP, DOWN", "CHANGES THE FIRST OF",
                 "TWO DIGITS", "!HOLD A + LEFT, RIGHT", "CHANGES THE LAST ONE", "!PROJ, TEMPO", "PLAIN BEATS A MINUTE"),
-            arrayOf("COPY AND PASTE",
-                "!SELECT + B", "START MARKING", "!B AGAIN", "CHANNEL, THEN FRAME", "!B, WHILE MARKING", "COPY", "!SELECT + A", "PASTE",
-                "!UNDO", "UNDO. HOLD: REDO"),
+            arrayOf("COPYING",
+                "!SELECT + B", "START MARKING, THEN", "MOVE. AGAIN: MARK", "COLUMN, THEN ALL", "!B", "COPY THE MARK",
+                "!B + A", "CUT THE MARK", "!SELECT + A", "PASTE", "!SELECT + B, THEN A", "CLONE THE NUMBER",
+                "!UNDO", "HOLD FOR REDO"),
             arrayOf("CHANNELS",
                 "!PU1 PU2", "SQUARE WAVES", "!TRI", "BASS. ONLY ON OR OFF", "!NOI", "NOISE, 16 PITCHES", "!DMC", "16 DRUM SAMPLES",
-                "!VP1 VP2 SAW", "THE VRC6 CHIP. TURN IT", "ON IN PROJ. OFF HIDES", "THEM, BUT THE NOTES", "STAY IN THE SONG"),
+                "!VP1 VP2 SAW", "THE VRC6 CHIP. IT IS", "ON PROJ. OFF HIDES", "THEM, BUT THE NOTES", "STAY IN THE SONG"),
             arrayOf("THE SONG",
-                "!SONG", "A LIST OF FRAMES. EACH", "PLAYS ONE PATTERN ON", "EVERY CHANNEL", "!A, A", "A NEW PATTERN", "!B + A", "REMOVE THE FRAME",
-                "!FRAM", "ADD, REPEAT, COPY OR", "REMOVE FRAMES", "!PATT", "NOTES, AND 2 COMMANDS", "ON EVERY ROW"),
+                "!SONG", "WHICH CHAIN PLAYS ON", "EACH CHANNEL", "!CHAN", "PHRASES OF A CHAIN,", "AND THEIR TRANSPOSE", "!PHRS", "16 ROWS OF NOTES WITH",
+                "A VOLUME, 2 COMMANDS", "!A, A", "A NEW CHAIN OR PHRASE"),
             arrayOf("INSTRUMENTS",
                 "!DRAW", "WHAT HAPPENS WHILE A", "NOTE PLAYS, 60 STEPS", "A SECOND", "!LOOP", "GOES BACK TO HERE", "!REL",
-                "PLAYS FROM HERE AFTER", "REL IN A PATTERN", "!ARP FIXED", "THE PITCH ITSELF. GOOD", "FOR DRUMS", "!SNDS", "READY-MADE SOUNDS"),
+                "PLAYS FROM HERE AFTER", "REL IN A PHRASE", "!ARP FIXED", "THE PITCH ITSELF, AS", "DRUMS NEED", "!SNDS", "READY-MADE SOUNDS"),
             commands("SAME AS GAME BOY", 1, Fx.SHARED), commands("NES COMMANDS", Fx.SHARED + 1, Fx.LETTERS.length - 1),
         )
 

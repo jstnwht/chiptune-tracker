@@ -9,11 +9,13 @@ class OrganizeTest {
     private fun file(n: String) = javaClass.getResourceAsStream("/$n")!!.readBytes()
     private fun sound(s: Song) = java.io.ByteArrayOutputStream().also { o -> Engine.export(s, 22050) { b, n -> for (i in 0 until n * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray()
 
+    private fun nesSound(s: NesSong) = java.util.Arrays.hashCode(java.io.ByteArrayOutputStream().also { o -> NesEngine.export(s, 22050) { b, k -> for (i in 0 until k * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray())
+
     @Test fun songsFromBeforeStillOpen() {
         val demo = Song().also { Demo.fill(it) }
         for (n in listOf("old-gb.chip", "oldest-gb.chip")) { val s = Song(); assertTrue(s.fromBytes(file(n))); assertTrue(n, s.same(demo.moment())) }
         val g = GenSong(); assertTrue(g.fromBytes(file("old-genesis.chip"))); assertTrue(g.same(GenSong().also { GenDemo.fill(it) }.moment()))
-        val n = NesSong(); assertTrue(n.fromBytes(file("old-nes.chip"))); assertTrue(n.same(NesSong().also { NesDemo.fill(it) }.moment()))
+        val n = NesSong(); assertTrue(n.fromBytes(file("old-nes.chip"))); assertEquals(nesSound(NesSong().also { NesDemo.fill(it) }), nesSound(n))
         for (s in listOf(demo, g, n)) {
             val was = s.moment(); val b = when (s) { is Song -> s.toBytes(); is GenSong -> s.toBytes(); else -> (s as NesSong).toBytes() }
             when (s) { is Song -> { s.clear(); assertTrue(s.fromBytes(b)) }; is GenSong -> { s.clear(); assertTrue(s.fromBytes(b)) }; is NesSong -> { s.clear(); assertTrue(s.fromBytes(b)) } }
@@ -42,15 +44,14 @@ class OrganizeTest {
         for (c in 0..3) { val n = s.parts(c); assertEquals(names[c], n.size); assertEquals(n.map { it.number }.sorted(), n.map { it.number }); assertEquals(0, n[0].number % 256) }
         assertEquals(listOf("KEEP"), s.spare().map { s.phraseName(it.number) })
         val n = NesSong().also { NesDemo.fill(it) }
-        fun out() = java.util.Arrays.hashCode(java.io.ByteArrayOutputStream().also { o -> NesEngine.export(n, 22050) { b, k -> for (i in 0 until k * 2) { o.write(b[i].toInt()); o.write(b[i].toInt() shr 8) } } }.toByteArray())
-        val heard = out(); n.sortNumbers(); assertEquals(heard, out())
+        val heard = nesSound(n); n.sortNumbers(); assertEquals(heard, nesSound(n))
     }
 
     /** Down past the last row goes on in the next phrase of the chain, on every system. */
     @Test fun phrasesFollowEachOther() {
         fun check(s: ChainSong, t: Deck, chains: Int, songs: Int, phraseScreen: () -> Unit) {
             fun <T> get(n: String): T { val f = t.javaClass.getDeclaredField(n); f.isAccessible = true; @Suppress("UNCHECKED_CAST") return f.get(t) as T }
-            fun row() = get<IntArray>("curRow")[t.javaClass.getDeclaredField("screen").let { it.isAccessible = true; (it.get(t) as Enum<*>).ordinal }]
+            fun row() = get<IntArray>("curRow")[t.javaClass.getDeclaredField(if (t is NesTracker) "page" else "screen").let { it.isAccessible = true; (it.get(t) as Enum<*>).ordinal }]
             fun go(b: Btn, n: Int = 1) = repeat(n) { t.press(b, it > 0); t.release(b) }
             // Phrase 7 twice in a row, and an empty step after the third.
             for ((i, p) in listOf(5, 7, 7, NONE, 9).withIndex()) s[chains + i * 2] = p
@@ -66,6 +67,7 @@ class OrganizeTest {
         }
         Song().let { s -> Tracker(s, Engine(s, 48000, 1), FakeHost()).let { t -> check(s, t, Song.CHAIN, Song.SONG) { t.goTo(Screen.CHAIN); t.goTo(Screen.PHRASE) } } }
         GenSong().let { s -> GenTracker(s, GenEngine(s, 48000, 1), FakeHost()).let { t -> check(s, t, GenSong.CHAIN, GenSong.SONG) { t.goTo(GenTracker.Page.CHAIN); t.goTo(GenTracker.Page.PHRASE) } } }
+        NesSong().let { s -> NesTracker(s, NesEngine(s, 48000), FakeHost()).let { t -> check(s, t, NesSong.CHAIN, NesSong.SONG) { t.goTo(NesTracker.Page.CHAIN); t.goTo(NesTracker.Page.PHRASE) } } }
         SidSong().let { s -> SidTracker(s, SidEngine(s, 48000, 1), FakeHost()).let { t -> check(s, t, SidSong.CHAIN, SidSong.SONG) { t.goTo(SidTracker.Page.CHAIN); t.goTo(SidTracker.Page.PHRASE) } } }
     }
 
@@ -123,14 +125,13 @@ class OrganizeTest {
     @Test fun newAndCopyOnTheNes() {
         val s = NesSong().also { NesDemo.fill(it) }; val e = NesEngine(s, 48000); val n = NesTracker(s, e, FakeHost()); var time = 0L; n.clock = { time }
         fun tapAt(x: Int, y: Int) { time += 3000; n.tap(x, y) }
-        val was = s[s.order(0, 0)]
-        n.goTo(NesTracker.Page.PATTERN); tapAt(140, copy); val own = s[s.order(0, 0)]; assertNotEquals(was, own)
-        assertArrayEquals(s.cells(s.cell(0, was, 0), s.cell(0, was, 64)), s.cells(s.cell(0, own, 0), s.cell(0, own, 64)))
-        tapAt(140, new); assertTrue(s.patternEmpty(0, s[s.order(0, 0)])); n.undo(); n.undo(); assertEquals(was, s[s.order(0, 0)])
-        tapAt(140, list); assertEquals(NesTracker.Page.LIST, n.page); n.draw(Pixels()); n.press(Btn.A); n.releaseAll(); assertEquals(NesTracker.Page.PATTERN, n.page)
-        n.goTo(NesTracker.Page.SONG); tapAt(4, 25); assertEquals("TYPED", s.frameName(0))
-        // Removing and adding frames keeps the names with their parts.
-        s.setFrameName(1, "NEXT"); n.goTo(NesTracker.Page.SONG); n.press(Btn.B); n.press(Btn.A); n.releaseAll(); assertEquals("NEXT", s.frameName(0))
+        val first = NesSong.CHAIN + s[NesSong.SONG] * 32; val was = s[first]
+        n.goTo(NesTracker.Page.CHAIN); n.goTo(NesTracker.Page.PHRASE); tapAt(140, copy); val own = s[first]; assertNotEquals(was, own)
+        assertArrayEquals(s.cells(NesSong.phrase(was), NesSong.phrase(was + 1)), s.cells(NesSong.phrase(own), NesSong.phrase(own + 1)))
+        assertArrayEquals(s.cells(NesSong.more(was), NesSong.more(was + 1)), s.cells(NesSong.more(own), NesSong.more(own + 1)))
+        tapAt(140, new); assertTrue(s.phraseEmpty(s[first + 2])); n.undo(); n.undo(); assertEquals(was, s[first])
+        tapAt(140, list); assertEquals(NesTracker.Page.LIST, n.page); n.draw(Pixels()); n.press(Btn.A); n.releaseAll(); assertEquals(NesTracker.Page.PHRASE, n.page)
+        n.goTo(NesTracker.Page.SONG); tapAt(4, 25); assertEquals("TYPED", s.rowName(0))
     }
 
     @Test fun valuesReadTheSameEverywhere() {
